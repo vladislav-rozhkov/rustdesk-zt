@@ -9,7 +9,7 @@ pub mod policy;
 pub mod transcript;
 mod verdict;
 
-pub use verdict::{DenyReason, Identity, Verdict, Warning};
+pub use verdict::{Decision, DenyReason, Identity, Verdict, Warning};
 
 /// SHA-256 of a DER SubjectPublicKeyInfo.
 pub type Fingerprint = [u8; 32];

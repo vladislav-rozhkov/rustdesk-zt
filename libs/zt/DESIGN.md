@@ -94,7 +94,7 @@ It also requires `kind` to match `purpose`: Operator with `assistant-operator`, 
 The other operations:
 - **`tick(now_mono)`:** promotes the pending bundle once `now_mono - since >= COOLDOWN`.
 - **`restore(active, pending, now_mono)`:** after a restart, the pending timer starts again from `now_mono`.
-- **`authorize(&mut self, req, now_unix, now_mono)`:** ticks first, then runs `policy::authorize` on `active`. It adds `Warning::AccessChangePending` while a bundle is pending.
+- **`authorize(&mut self, req, now_unix, now_mono)`:** ticks first, then runs `policy::authorize` on `active`. While a bundle is pending, the session must also be allowed by the pending bundle, and the effective groups are intersected. The Policy API sends full state, so a restriction made during a countdown arrives inside the pending bundle. This rule applies that restriction immediately, while the widening still waits. It adds `Warning::AccessChangePending` while a bundle is pending.
 
 ## `verdict`
 - **`Verdict`** holds `decision`, `identity` and `warnings`.

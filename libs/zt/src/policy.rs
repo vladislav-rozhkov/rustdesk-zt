@@ -4,7 +4,7 @@ use ring::signature::{Ed25519KeyPair, UnparsedPublicKey, ED25519};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cert::{Certified, Reject},
+    cert::{Certified, Kind, Reject},
     fingerprint_hex,
     verdict::Decision,
     DenyReason, Identity, Verdict, Warning, BUNDLE_MAX_AGE_SECS,
@@ -178,6 +178,9 @@ pub fn is_expired(bundle: &Bundle, now_unix: i64) -> bool {
 pub fn authorize(bundle: Option<&Bundle>, req: &Request, now_unix: i64) -> Verdict {
     let device = req.assistant_device;
     let operator = req.assistant_operator;
+    if device.kind != Kind::Device || operator.kind != Kind::Operator {
+        return Verdict::deny(DenyReason::Certificate(Reject::WrongKind));
+    }
     let (Some(user), Some(device_id)) = (operator.user.as_deref(), device.rustdesk_id.as_deref())
     else {
         return Verdict::deny(DenyReason::Certificate(Reject::MissingIdentity));

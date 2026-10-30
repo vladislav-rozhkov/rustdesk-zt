@@ -102,7 +102,19 @@ impl PolicyState {
     pub fn authorize(&mut self, req: &Request, now_unix: i64, now_mono: Duration) -> Verdict {
         self.tick(now_mono);
         let mut verdict = policy::authorize(self.active.as_ref(), req, now_unix);
-        if self.pending.is_some() {
+        if let Some((pending, _)) = &self.pending {
+            // The Policy API always sends its full latest state, so a restriction made during a
+            // countdown arrives inside the pending bundle. Requiring both bundles to allow
+            // applies its restrictions at once while its widenings still wait.
+            let newest = policy::authorize(Some(pending), req, now_unix);
+            if !newest.is_allowed() {
+                if verdict.is_allowed() {
+                    verdict = newest;
+                }
+            } else if let (Some(id), Some(newest_id)) = (verdict.identity.as_mut(), newest.identity)
+            {
+                id.groups.retain(|g| newest_id.groups.contains(g));
+            }
             verdict.warnings.push(Warning::AccessChangePending);
         }
         verdict
@@ -328,6 +340,34 @@ mod tests {
                 remaining: COOLDOWN
             }
         );
+    }
+
+    #[test]
+    fn restriction_inside_full_state_bundle_applies_during_countdown() {
+        let alice = "alice@example.com";
+        let carol = "carol@example.com";
+        let rules = |users: &[&str]| {
+            users
+                .iter()
+                .map(|u| user_rule(u, Access::Attended))
+                .collect::<Vec<_>>()
+        };
+        let mut s = state_with_active(bundle(1, rules(&[alice, carol])));
+        s.offer(
+            bundle(2, rules(&[alice, carol, "bob@example.com"])),
+            secs(0),
+        );
+        // Latest full state: carol removed, the bob widening still pending.
+        let offered = s.offer(bundle(3, rules(&[alice, "bob@example.com"])), secs(10));
+        assert!(matches!(offered, Offer::Pending { .. }));
+
+        let (carol_ok, v) = can_attend(&mut s, carol, secs(11));
+        assert!(!carol_ok);
+        assert!(v.warnings.contains(&Warning::AccessChangePending));
+        assert!(!can_attend(&mut s, "bob@example.com", secs(11)).0);
+        assert!(can_attend(&mut s, alice, secs(11)).0);
+        assert!(can_attend(&mut s, "bob@example.com", secs(300)).0);
+        assert!(!can_attend(&mut s, carol, secs(300)).0);
     }
 
     trait WithSeq {
