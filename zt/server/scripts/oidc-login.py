@@ -2,13 +2,15 @@
 """Headless Authentik login for lab tests: authorization-code + PKCE against the step-ca app.
 
 usage: oidc-login.py USER PASSWORD [client_id]   -> prints the id_token on stdout
-Env: ZT_HOST (default 192.168.0.214), AUTHENTIK_PORT_HTTP (default 9000)
+Env: ZT_HOST (default 192.168.0.214), AUTHENTIK_PORT_HTTPS (default 9443),
+     ZT_ROOT_CERT (default ~/.step/certs/root_ca.crt; Authentik serves a lab-CA certificate)
 """
-import base64, hashlib, http.cookiejar, json, os, secrets, sys, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, http.cookiejar, json, os, secrets, ssl, sys, urllib.error, urllib.parse, urllib.request
 
 user, password = sys.argv[1], sys.argv[2]
 client = sys.argv[3] if len(sys.argv) > 3 else "step-ca"
-base = f"http://{os.environ.get('ZT_HOST', '192.168.0.214')}:{os.environ.get('AUTHENTIK_PORT_HTTP', '9000')}"
+base = f"https://{os.environ.get('ZT_HOST', '192.168.0.214')}:{os.environ.get('AUTHENTIK_PORT_HTTPS', '9443')}"
+ctx = ssl.create_default_context(cafile=os.path.expanduser(os.environ.get("ZT_ROOT_CERT", "~/.step/certs/root_ca.crt")))
 redirect = "http://127.0.0.1:10000"
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -16,7 +18,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 jar = http.cookiejar.CookieJar()
-op = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(jar))
+op = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(jar), urllib.request.HTTPSHandler(context=ctx))
 
 def call(url, data=None):
     req = urllib.request.Request(url if url.startswith("http") else base + url)
@@ -89,7 +91,7 @@ data = urllib.parse.urlencode({"grant_type": "authorization_code", "code": code,
                                "client_id": client, "code_verifier": verifier}).encode()
 req = urllib.request.Request(base + "/application/o/token/", data=data)
 try:
-    tok = json.load(urllib.request.urlopen(req))
+    tok = json.load(urllib.request.urlopen(req, context=ctx))
 except urllib.error.HTTPError as e:
     sys.exit(f"token error {e.code}: {e.read().decode()[:300]}")
 print(tok["id_token"])

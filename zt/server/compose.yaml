@@ -45,7 +45,6 @@ services:
     command: server
     ports:
       - "0.0.0.0:${AUTHENTIK_PORT_HTTP:-9000}:9000"
-      - "0.0.0.0:${AUTHENTIK_PORT_HTTPS:-9443}:9443"
     healthcheck:
       test: ["CMD", "ak", "healthcheck"]
       interval: 15s
@@ -63,6 +62,23 @@ services:
       retries: 10
       start_period: 60s
 
+  # Lab only: https for Authentik with the lab-CA certificate that step-ca writes into the `step`
+  # volume (step-ca/authentik-tls.sh); Authentik itself serves its built-in certificate to clients
+  # without SNI, i.e. to anyone dialling the lab by IP.
+  authentik-tls:
+    image: docker.io/library/nginx:${NGINX_TAG:-1.27-alpine}
+    profiles: [lab]
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "until [ -f /step/authentik-tls/tls.crt ]; do sleep 2; done; (while sleep 3600; do nginx -s reload; done) & exec nginx -g 'daemon off;'"]
+    ports:
+      - "0.0.0.0:${AUTHENTIK_PORT_HTTPS:-9443}:9443"
+    depends_on:
+      authentik-server:
+        condition: service_healthy
+    volumes:
+      - step:/step:ro
+      - ./authentik-tls/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
   step-ca-init:
     image: smallstep/step-ca:${STEP_CA_TAG:-0.30.2}
     profiles: [lab]
@@ -71,6 +87,7 @@ services:
     environment:
       ZT_HOST: ${ZT_HOST:?}
       AUTHENTIK_PORT_HTTP: ${AUTHENTIK_PORT_HTTP:-9000}
+      AUTHENTIK_PORT_HTTPS: ${AUTHENTIK_PORT_HTTPS:-9443}
     secrets: [ca_password, jwk_password]
     depends_on:
       authentik-server:
@@ -87,6 +104,7 @@ services:
     environment:
       ZT_HOST: ${ZT_HOST:?}
       AUTHENTIK_PORT_HTTP: ${AUTHENTIK_PORT_HTTP:-9000}
+      AUTHENTIK_PORT_HTTPS: ${AUTHENTIK_PORT_HTTPS:-9443}
     ports:
       - "0.0.0.0:${STEP_CA_PORT:-9100}:9000"
     secrets: [ca_password]

@@ -6,6 +6,7 @@ usage: helpdesk.py USER PASSWORD [ACTION ...]
   get PATH                GET a UI page, print the HTML
   approve FP CODE [TAGS]  approve a pending Device (CODE is the approval code from the Peer)
   reject FP
+  rule user|group SUBJECT DEVICE_FP TARGETS attended|unattended   (TARGETS: id:<ID>,tag:<tag>)
 Env: ZT_HOST (default 192.168.0.214), AUTHENTIK_PORT_HTTP (9000), POLICY_API_PORT (21120)
 """
 import http.cookiejar, json, os, re, ssl, sys, urllib.error, urllib.parse, urllib.request
@@ -145,3 +146,9 @@ elif args[0] in ("approve", "reject"):
         fields.update(code=args[2], tags=args[3] if len(args) > 3 else "")
     st, loc, body = post(f"/ui/devices/{fp}/{args[0]}", fields)
     print(f"{args[0]}: HTTP {st} {loc}", re.sub(r"<[^>]+>", " ", body).strip() if st != 303 else "")
+elif args[0] == "rule":
+    subject_type, subject, device, targets, access = args[1:6]
+    csrf = csrf_of(page("/ui/rules")[1])
+    fields = dict(csrf=csrf, subject_type=subject_type, subject=subject, device=device, targets=targets, access=access)
+    st, loc, body = post("/ui/rules", fields)
+    print(f"rule: HTTP {st} {loc}", re.sub(r"<[^>]+>", " ", body).strip() if st != 303 else "")

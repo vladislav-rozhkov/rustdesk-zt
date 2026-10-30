@@ -15,8 +15,14 @@ add_services() {
   echo "provisioner services added; restart step-ca"
 }
 
+# `step oauth` accepts only an https provider, so the OIDC provisioners use Authentik on its https port.
+oidc_https() {
+  jq --arg u "https://${ZT_HOST}:${AUTHENTIK_PORT_HTTPS}" '(.authority.provisioners[] | select(.type == "OIDC") | .configurationEndpoint) |= sub("^https?://[^/]+"; $u)' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+}
+
 if [ -f "$DONE" ]; then
   add_services
+  oidc_https
   echo "CA already initialised"
   exit 0
 fi
@@ -41,6 +47,7 @@ oidc() { jq --arg n "$1" --arg c "$2" --arg u "$AK/$2/.well-known/openid-configu
 oidc authentik step-ca
 oidc authentik-lab step-ca-lab
 
+oidc_https
 add_services
 jq --argjson c "$CLAIMS" '
   .authority.claims = $c

@@ -67,6 +67,15 @@ ssh rustdesk-server 'cd ~/zt/server && ./gen-env.sh && docker compose --profile 
 ssh rustdesk-server 'cd ~/zt/server && docker compose --profile lab exec -T step-ca step certificate fingerprint /home/step/certs/root_ca.crt'
 step ca bootstrap --ca-url https://192.168.0.214:9100 --fingerprint <fp>
 ```
+HTTPS for Authentik (2026-10-30). `step oauth`, which `step ca sign` runs for an OIDC provisioner, refuses an `http://` provider (`options.Validate`, "use a valid provider: google or github"). Authentik 2026.8 serves only its built-in certificate to clients that send no SNI, which is every client that dials by IP, so a brand web certificate doesn't help.
+- `step-ca/start.sh` runs `step-ca/authentik-tls.sh` before step-ca starts and every 12 h after that. The script issues a 24 h certificate for `192.168.0.214` from the intermediate key into the `step` volume (`/home/step/authentik-tls/`).
+- The lab-only `authentik-tls` service (nginx) serves that certificate on 9443, proxies to `authentik-server:9000` with `X-Forwarded-Proto: https`, and reloads hourly. Authentik no longer publishes its own 9443.
+- The OIDC provisioners' `configurationEndpoint` is `https://192.168.0.214:9443/...` (`init.sh` `oidc_https`; it migrates an existing CA too). step-ca runs with `SSL_CERT_FILE` set to the lab root.
+- id_tokens from that endpoint carry the issuer `https://192.168.0.214:9443/application/o/<slug>/`, so new Operator certificates have the https `iss#sub` URI. `scripts/oidc-login.py` uses https and `ZT_ROOT_CERT` (default `~/.step/certs/root_ca.crt`).
+- The Policy API's Helpdesk login still uses http 9000. Only `step` needs https.
+- Every Assistant that runs `step` must trust the lab root in its OS store, because `step` on Windows checks the IdP against the Windows store. On Windows, run as admin `certutil -addstore Root root.crt`. On macOS, `security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain root.crt`. Production Authentik has a Let's Encrypt certificate, so this step is lab only.
+- Checked 2026-10-30: `oidc-login.py alice … step-ca-lab` plus `step ca sign --provisioner authentik-lab --token` issues a certificate with `URI:https://192.168.0.214:9443/application/o/step-ca-lab/#<sub>`.
+
 To restart, use `docker compose --profile lab restart`. `start.sh` holds step-ca until Authentik is up, because otherwise step-ca disables the OIDC provisioners until its next restart.
 
 ### Policy API (M4, `zt/server/policy-api/`, Compose service `policy-api`, default profile)
