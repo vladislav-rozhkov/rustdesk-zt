@@ -149,6 +149,8 @@ pub struct Client {
     pub from_switch: bool,
     pub in_voice_call: bool,
     pub incoming_voice_call: bool,
+    #[cfg(feature = "zero-trust")]
+    pub zt: Option<crate::zero_trust::cm::CmIdentity>,
     #[serde(skip)]
     #[cfg(not(any(target_os = "ios")))]
     tx: UnboundedSender<Data>,
@@ -235,6 +237,7 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         block_input: bool,
         privacy_mode: bool,
         from_switch: bool,
+        #[cfg(feature = "zero-trust")] zt: Option<crate::zero_trust::cm::CmIdentity>,
         #[cfg(not(any(target_os = "ios")))] tx: mpsc::UnboundedSender<Data>,
     ) {
         let client = Client {
@@ -261,6 +264,8 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
             tx,
             in_voice_call: false,
             incoming_voice_call: false,
+            #[cfg(feature = "zero-trust")]
+            zt,
         };
         CLIENTS
             .write()
@@ -369,6 +374,15 @@ pub fn authorize(id: i32) {
         client.authorized = true;
         allow_err!(client.tx.send(Data::Authorize));
     };
+}
+
+#[cfg(feature = "zero-trust")]
+pub fn zt_identity(id: i32) -> Option<(String, Option<crate::zero_trust::cm::CmIdentity>)> {
+    CLIENTS
+        .read()
+        .unwrap()
+        .get(&id)
+        .map(|c| (c.peer_id.clone(), c.zt.clone()))
 }
 
 #[inline]
@@ -554,9 +568,12 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                         }
                         Ok(Some(data)) => {
                             match data {
-                                Data::Login{id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, file_transfer_enabled: _file_transfer_enabled, restart, recording, block_input, privacy_mode, from_switch} => {
+                                Data::Login{id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, file_transfer_enabled: _file_transfer_enabled, restart, recording, block_input, privacy_mode, from_switch, #[cfg(feature = "zero-trust")] zt} => {
                                     log::debug!("conn_id: {}", id);
+                                    #[cfg(not(feature = "zero-trust"))]
                                     self.cm.add_connection(id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, restart, recording, block_input, privacy_mode, from_switch, self.tx.clone());
+                                    #[cfg(feature = "zero-trust")]
+                                    self.cm.add_connection(id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, restart, recording, block_input, privacy_mode, from_switch, zt, self.tx.clone());
                                     self.conn_id = id;
                                     #[cfg(target_os = "windows")]
                                     {

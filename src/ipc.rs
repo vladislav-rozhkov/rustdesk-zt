@@ -357,6 +357,9 @@ pub enum Data {
         block_input: bool,
         privacy_mode: bool,
         from_switch: bool,
+        #[cfg(feature = "zero-trust")]
+        #[serde(default)]
+        zt: Option<crate::zero_trust::cm::CmIdentity>,
     },
     ChatMessage {
         text: String,

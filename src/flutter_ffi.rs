@@ -2269,6 +2269,18 @@ pub fn cm_login_res(conn_id: i32, res: bool) {
     }
 }
 
+/// Zero trust CM accept: the local confirmation `certificate` mode needs, then `cm_login_res`.
+/// Empty on success, otherwise the reason.
+pub fn cm_zt_accept(conn_id: i32) -> String {
+    #[cfg(feature = "zero-trust")]
+    return crate::zero_trust::ui::cm_accept(conn_id);
+    #[cfg(not(feature = "zero-trust"))]
+    {
+        let _ = conn_id;
+        String::new()
+    }
+}
+
 pub fn cm_close_connection(conn_id: i32) {
     #[cfg(not(any(target_os = "ios")))]
     crate::ui_cm_interface::close(conn_id);
@@ -2556,6 +2568,40 @@ pub fn is_incoming_only() -> SyncReturn<bool> {
 
 pub fn is_outgoing_only() -> SyncReturn<bool> {
     SyncReturn(config::is_outgoing_only())
+}
+
+pub fn main_zt_enabled() -> SyncReturn<bool> {
+    SyncReturn(cfg!(feature = "zero-trust"))
+}
+
+/// JSON, see `zero_trust::ui::status`; empty without zero trust.
+pub fn main_zt_status() -> String {
+    #[cfg(feature = "zero-trust")]
+    return crate::zero_trust::ui::status();
+    #[cfg(not(feature = "zero-trust"))]
+    String::new()
+}
+
+pub fn main_zt_enroll_device() -> String {
+    #[cfg(feature = "zero-trust")]
+    return crate::zero_trust::ui::enroll_device();
+    #[cfg(not(feature = "zero-trust"))]
+    String::new()
+}
+
+pub fn main_zt_cancel_device_enrollment() -> String {
+    #[cfg(feature = "zero-trust")]
+    return crate::zero_trust::ui::cancel_device_enrollment();
+    #[cfg(not(feature = "zero-trust"))]
+    String::new()
+}
+
+/// Empty on success, otherwise the reason.
+pub fn main_zt_enroll_operator() -> String {
+    #[cfg(feature = "zero-trust")]
+    return crate::zero_trust::ui::enroll_operator();
+    #[cfg(not(feature = "zero-trust"))]
+    String::new()
 }
 
 pub fn is_custom_client() -> SyncReturn<bool> {

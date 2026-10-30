@@ -2,7 +2,7 @@
 //! hooks there stay one line each.
 
 use super::*;
-use crate::zero_trust::{kx::KxRecord, material, policy_store};
+use crate::zero_trust::{cm::CmIdentity, kx::KxRecord, material, policy_store};
 use hbb_common::anyhow::anyhow;
 use std::time::Duration;
 use zt::{
@@ -25,6 +25,7 @@ pub(super) struct Session {
     nonce: [u8; NONCE_LEN],
     /// Set only by a login the policy allowed.
     granted: Option<Granted>,
+    cm: Option<CmIdentity>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,6 +45,25 @@ fn wanted_access(approve_mode: &str) -> Access {
     } else {
         Access::Attended
     }
+}
+
+/// `allow-logon-screen-password` at the logon or lock screen, where `certificate` mode falls
+/// back to `click` (ADR-0001). The same screens the legacy login branch checks.
+fn logon_fallback() -> bool {
+    if crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) != "Y" {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    return crate::platform::is_prelogin()
+        || crate::platform::is_locked()
+        || crate::platform::is_logon_ui().unwrap_or_else(|e| {
+            log::error!("zt: can't detect the logon UI: {e:?}");
+            false
+        });
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return crate::platform::is_prelogin() || crate::platform::is_locked();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return crate::platform::is_prelogin();
 }
 
 fn deny_message(reason: &DenyReason) -> &'static str {
@@ -170,6 +190,7 @@ impl Connection {
             kx,
             nonce,
             granted: None,
+            cm: None,
         });
         Ok(())
     }
@@ -189,12 +210,19 @@ impl Connection {
             ),
             None => Err(Reject::EmptyChain),
         };
-        let wanted = wanted_access(&Config::get_option(keys::OPTION_APPROVE_MODE));
-        let (granted, verdict, outcome) = policy_store::with_state(|state, now_mono| {
-            decide(state, now_mono, verified, wanted, now)
+        let approve_mode = Config::get_option(keys::OPTION_APPROVE_MODE);
+        let wanted = wanted_access(&approve_mode);
+        let confirm = crate::zero_trust::cm::needs_presence(&approve_mode, logon_fallback());
+        let (granted, verdict, outcome, cm) = policy_store::with_state(|state, now_mono| {
+            let (granted, verdict, outcome) = decide(state, now_mono, verified, wanted, now);
+            let cm = granted
+                .as_ref()
+                .and_then(|_| CmIdentity::new(&verdict, state.active(), confirm));
+            (granted, verdict, outcome, cm)
         });
         if let Some(session) = self.zt.as_mut() {
             session.granted = granted;
+            session.cm = cm;
         }
         let who = verdict
             .identity
@@ -230,6 +258,10 @@ impl Connection {
             }
         }
         Some(true)
+    }
+
+    pub(super) fn zt_cm_identity(&self) -> Option<CmIdentity> {
+        self.zt.as_ref().and_then(|s| s.cm.clone())
     }
 
     /// The final authorization point. A CM accept (`ipc::Data::Authorize`), a switch-sides
@@ -357,6 +389,7 @@ mod tests {
             },
             nonce: [7; NONCE_LEN],
             granted: None,
+            cm: None,
         }
     }
 

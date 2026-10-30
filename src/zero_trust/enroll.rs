@@ -230,7 +230,7 @@ fn build_csr(key: Arc<dyn ZtKey>, cn: &str, uri_san: Option<&str>) -> ResultType
 }
 
 /// (not_before, not_after) of a DER certificate, unix seconds.
-fn validity(der: &[u8]) -> ResultType<(i64, i64)> {
+pub(super) fn validity(der: &[u8]) -> ResultType<(i64, i64)> {
     let params = CertificateParams::from_ca_cert_der(&der.into())?;
     Ok((
         params.not_before.unix_timestamp(),

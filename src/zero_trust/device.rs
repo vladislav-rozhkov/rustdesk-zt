@@ -2,8 +2,6 @@
 //! (the GUI) start it, poll it and cancel it over IPC. No request names a path or carries key
 //! material: the files are written by `enroll::enroll_device` in the privileged process only.
 
-#![allow(dead_code)] // `start`, `status` and `cancel` wait for the enrollment UI.
-
 use std::sync::Mutex;
 
 use hbb_common::{
