@@ -1615,6 +1615,9 @@ async fn check_id(
     id: String,
     uuid: Bytes,
 ) -> &'static str {
+    if cfg!(feature = "zero-trust") {
+        return "server_not_support";
+    }
     if let Ok(mut socket) = hbb_common::socket_client::connect_tcp(
         crate::check_port(rendezvous_server, RENDEZVOUS_PORT),
         CONNECT_TIMEOUT,

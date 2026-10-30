@@ -55,7 +55,7 @@ use hbb_common::{
     rand,
     rendezvous_proto::*,
     sha2::{Digest, Sha256},
-    socket_client::{connect_tcp, connect_tcp_local, ipv4_to_ipv6, new_direct_udp_for_unverified},
+    socket_client::{connect_tcp_local, ipv4_to_ipv6, new_direct_udp_for_unverified},
     sodiumoxide::{base64, crypto::sign},
     timeout,
     tokio::{
@@ -71,6 +71,10 @@ use hbb_common::{
     websocket::{check_ws, is_ws_endpoint},
     AddrMangle, ResultType, Stream,
 };
+#[cfg(not(feature = "zero-trust"))]
+use hbb_common::socket_client::connect_tcp;
+#[cfg(feature = "zero-trust")]
+use crate::zero_trust::tls::connect_tcp;
 use base::{
     config::keys,
     fs::JobType,
@@ -433,6 +437,10 @@ impl Client {
     )> {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
+        }
+        #[cfg(feature = "zero-trust")]
+        if hbb_common::is_ip_str(peer) || hbb_common::is_domain_port_str(peer) {
+            bail!(crate::zero_trust::tls::MSG_DIRECT_REFUSED);
         }
         // to-do: remember the port for each peer, so that we can retry easier
         if hbb_common::is_ip_str(peer) {
@@ -3000,6 +3008,11 @@ impl LoginConfigHandler {
                 || force_relay;
         self.policy_relay = self.peer_relay || Config::is_proxy();
         self.force_relay = self.policy_relay || use_ws();
+        #[cfg(feature = "zero-trust")]
+        {
+            self.policy_relay = true;
+            self.force_relay = true;
+        }
         if let Some((real_id, server, key)) = &self.other_server {
             let other_server_key = self.get_option("other-server-key");
             if !other_server_key.is_empty() && key.is_empty() {
@@ -5337,10 +5350,12 @@ pub mod peer_online {
         config::{Config, CONNECT_TIMEOUT, READ_TIMEOUT},
         log,
         rendezvous_proto::*,
-        sleep,
-        socket_client::connect_tcp,
-        ResultType, Stream,
+        sleep, ResultType, Stream,
     };
+    #[cfg(not(feature = "zero-trust"))]
+    use hbb_common::socket_client::connect_tcp;
+    #[cfg(feature = "zero-trust")]
+    use crate::zero_trust::tls::connect_tcp;
 
     pub async fn query_online_states<F: FnOnce(Vec<String>, Vec<String>)>(ids: Vec<String>, f: F) {
         let test = false;
@@ -5798,6 +5813,8 @@ mod trusted_devices_tests;
 #[cfg(test)]
 mod kx_tests {
     use super::*;
+    #[cfg(feature = "zero-trust")]
+    use hbb_common::socket_client::connect_tcp;
     use hbb_common::{
         sodiumoxide::crypto::box_,
         tcp::{Encrypt, FramedStream, KxTranscript, KX_VERSION_LATEST},

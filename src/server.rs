@@ -417,6 +417,13 @@ async fn create_relay_connection_(
     // The proxy's address family does not constrain the relay target.
     let relay_server = crate::check_port(relay_server, RELAY_PORT);
     let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
+    #[cfg(feature = "zero-trust")]
+    let mut stream = crate::zero_trust::tls::connect_tcp(
+        socket_client::ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
+        CONNECT_TIMEOUT,
+    )
+    .await?;
+    #[cfg(not(feature = "zero-trust"))]
     let mut stream = socket_client::connect_tcp(
         socket_client::ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
         CONNECT_TIMEOUT,

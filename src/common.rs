@@ -704,7 +704,8 @@ pub fn test_nat_type() {
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         crate::ipc::get_socks_ws();
-        let is_direct = Config::get_socks().is_none() && !config::use_ws();
+        let is_direct =
+            Config::get_socks().is_none() && !config::use_ws() && !cfg!(feature = "zero-trust");
         if !is_direct {
             Config::set_nat_type(NatType::SYMMETRIC as _);
             IS_RUNNING.store(false, Ordering::SeqCst);
@@ -843,6 +844,9 @@ pub async fn get_nat_type(ms_timeout: u64) -> i32 {
 // used for client to test which server is faster in case stop-servic=Y
 #[tokio::main(flavor = "current_thread")]
 async fn test_rendezvous_server_() {
+    if cfg!(feature = "zero-trust") {
+        return;
+    }
     let servers = Config::get_rendezvous_servers();
     if servers.len() <= 1 {
         return;
@@ -1311,6 +1315,9 @@ pub fn is_public(url: &str) -> bool {
 }
 
 pub fn get_tcp_punch_enabled() -> bool {
+    if cfg!(feature = "zero-trust") {
+        return false;
+    }
     config::option2bool(
         keys::OPTION_ENABLE_TCP_PUNCH,
         &get_local_option(keys::OPTION_ENABLE_TCP_PUNCH),
@@ -1318,6 +1325,9 @@ pub fn get_tcp_punch_enabled() -> bool {
 }
 
 pub fn get_udp_punch_enabled() -> bool {
+    if cfg!(feature = "zero-trust") {
+        return false;
+    }
     config::option2bool(
         keys::OPTION_ENABLE_UDP_PUNCH,
         &get_local_option(keys::OPTION_ENABLE_UDP_PUNCH),
@@ -1325,6 +1335,9 @@ pub fn get_udp_punch_enabled() -> bool {
 }
 
 pub fn get_ipv6_punch_enabled() -> bool {
+    if cfg!(feature = "zero-trust") {
+        return false;
+    }
     config::option2bool(
         keys::OPTION_ENABLE_IPV6_PUNCH,
         &get_local_option(keys::OPTION_ENABLE_IPV6_PUNCH),
@@ -1332,6 +1345,9 @@ pub fn get_ipv6_punch_enabled() -> bool {
 }
 
 pub fn get_webrtc_enabled() -> bool {
+    if cfg!(feature = "zero-trust") {
+        return false;
+    }
     config::option2bool(
         keys::OPTION_ENABLE_WEBRTC,
         &get_local_option(keys::OPTION_ENABLE_WEBRTC),
@@ -1479,6 +1495,9 @@ async fn tcp_proxy_request(
 
     let overall_timeout = CONNECT_TIMEOUT + READ_TIMEOUT;
     timeout(overall_timeout, async {
+        #[cfg(feature = "zero-trust")]
+        let mut conn = crate::zero_trust::tls::connect_tcp(&*tcp_addr, CONNECT_TIMEOUT).await?;
+        #[cfg(not(feature = "zero-trust"))]
         let mut conn = socket_client::connect_tcp(&*tcp_addr, CONNECT_TIMEOUT).await?;
         let key = crate::get_key(true).await;
         secure_tcp_silent(&mut conn, &key).await?;
@@ -2280,7 +2299,7 @@ async fn secure_tcp_impl(conn: &mut Stream, key: &str, log_on_success: bool) -> 
     // as WebSocket Secure (wss://) already provides transport layer encryption.
     // This doesn't affect the end-to-end encryption between clients,
     // it only avoids redundant encryption between client and server.
-    if use_ws() {
+    if use_ws() || cfg!(feature = "zero-trust") {
         return Ok(());
     }
     key_exchange(conn, key, log_on_success).await.map(|_| ())
@@ -2372,7 +2391,7 @@ async fn secure_tcp_silent(conn: &mut Stream, key: &str) -> ResultType<()> {
 /// `secure_tcp` keeps tolerating such a server, which the paths from before the exchange depend
 /// on. WebSocket is treated as `secure_tcp` treats it, as a transport that is encrypted already.
 pub async fn secure_tcp_required(conn: &mut Stream, key: &str) -> ResultType<()> {
-    if use_ws() {
+    if use_ws() || cfg!(feature = "zero-trust") {
         return Ok(());
     }
     if key_exchange(conn, key, true).await? {
@@ -2725,7 +2744,7 @@ pub fn verify_login(_raw: &str, _id: &str) -> bool {
 
 #[inline]
 pub fn is_udp_disabled() -> bool {
-    Config::get_option(keys::OPTION_DISABLE_UDP) == "Y"
+    cfg!(feature = "zero-trust") || Config::get_option(keys::OPTION_DISABLE_UDP) == "Y"
 }
 
 /// Run KCP with its congestion window (nc=0) instead of the turbo profile it has always shipped.
