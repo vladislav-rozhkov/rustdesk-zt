@@ -1088,7 +1088,7 @@ class _CmControlPanel extends StatelessWidget {
           child: buildButton(context, color: Colors.green[700], onClick: () {
             handleAccept(context);
             handleElevate(context);
-            windowManager.minimize();
+            if (client.zt?.confirmPresence != true) windowManager.minimize();
           },
               text: 'Accept and Elevate',
               icon: Icon(
@@ -1111,7 +1111,7 @@ class _CmControlPanel extends StatelessWidget {
                       color: MyTheme.accent,
                       onClick: () {
                         handleAccept(context);
-                        windowManager.minimize();
+                        if (client.zt?.confirmPresence != true) windowManager.minimize();
                       },
                       text: ztAcceptText(client),
                       textColor: Colors.white,

@@ -82,7 +82,7 @@ class _ZtIdentityPanel extends StatelessWidget {
             ),
           const SizedBox(height: 6),
           _field(context, translate('Device certificate'), zt.deviceSubject),
-          _field(context, translate('Assistant'), client.peerId),
+          _field(context, translate('Assistant'), zt.deviceId),
           _field(context, translate('Fingerprint'),
               formatZtFingerprint(zt.deviceFingerprint),
               copy: zt.deviceFingerprint, mono: true),
