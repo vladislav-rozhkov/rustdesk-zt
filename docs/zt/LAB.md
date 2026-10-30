@@ -1,0 +1,92 @@
+# Zero Trust lab log
+
+Running log of the lab: hosts, versions, ports, tunnels, and how to rebuild it.
+
+## Hosts
+
+| Host | Address | Role | State |
+|---|---|---|---|
+| local Windows 11 | 192.168.0.215 | build host, primary Assistant | admin shell; TPM 2.0 (IBM vTPM 8217.4131.22.13878) |
+| `ssh rustdesk-peer` | 192.168.0.216 | Assistee | Windows 11 26300; admin over OpenSSH; Windows Time stopped (Unreliable clock tests) |
+| `ssh rustdesk-server` | 192.168.0.214 | all Linux infrastructure | Ubuntu 24.04, kernel 6.8.0-147, Docker 29.9.2, Compose v5.6.1, passwordless sudo |
+| `ssh mac` | 192.168.64.23 (NAT) | second Assistant (`zt-lab`) | macOS 27.2 arm64 VM, no Secure Enclave, no Touch ID |
+
+## Shares
+
+- `C:\Users\rustdesk\rustdesk\share` = `Z:\` on rustdesk-peer = `/mnt/rustdesk` on rustdesk-server (CIFS, user smbuser1). Verified 2026-10-30. Never put Docker volumes on it.
+- Mac: `/Volumes/My Shared Files/macshare` (virtiofs), separate.
+
+## Toolchains
+
+### macOS (2026-10-30)
+- Command Line Tools for Xcode 27.2 (`sudo softwareupdate -i "Command Line Tools for Xcode 27.2-27.2"`), Apple clang 21.0.0. Passwordless sudo enabled by the maintainer.
+- rustup, minimal profile, stable rustc 1.99.1, in `~/.cargo`.
+- step 0.31.0 in `~/bin/step` (release tarball `step_darwin_0.31.0_arm64.tar.gz`).
+
+## M0 spike results
+
+### Spike 3: macOS keychain key signs a CSR (2026-10-30), passed
+- Code: `zt/spike/mac-keychain/` (standalone cargo project), built in `~/spike` on the Mac.
+- Test keychain: `~/Library/Keychains/zt-test.keychain-db`, no auto-lock (lab only; its password is in `/tmp/fresh.sh` on the Mac). `/tmp/fresh.sh` on the Mac recreates it.
+- Re-verified by the lead: `spike create`, then `spike csr` in a new process, give the same SPKI sha256. `openssl req -verify` prints `verify OK`. The CSR carries the SAN `URI:urn:rustdesk-zt:id:123456789`.
+- Without the keychain entitlement, the data protection keychain fails with -34018. Root can use the user's file keychain.
+- The macOS Device key design changed (ADR-0004 amended): it is now a CryptoKit SE key with a self-stored blob. It is unverified, because the VM has no Secure Enclave.
+
+## Lab identity stack (`rustdesk-server`, Compose profile `lab`)
+
+Files: `zt/server/` (`compose.yaml`, `gen-env.sh`, `.env.example`, `blueprints/zt-lab.yaml`, `step-ca/{init.sh,start.sh,templates/}`, `scripts/oidc-login.py`). Server copy: `~/zt/server/`.
+
+| Service | Image | Port (host) |
+|---|---|---|
+| Authentik server + worker | `ghcr.io/goauthentik/server:2026.8.5` (no redis needed) | 9000 http, 9443 https |
+| Authentik DB | `postgres:16-alpine` | internal |
+| step-ca | `smallstep/step-ca:0.30.2` | 9100 (container 9000) |
+
+- Root CA fingerprint (changes on every `down -v`): `6b78b84bd644b7147e4471de49ad7e950be57d5ee8227845b6846d62fd82c1fb`. CA TLS SAN: IP 192.168.0.214.
+- Secrets live only on the server: `~/zt/server/.env` (akadmin, API token, alice/bob passwords) and `~/zt/server/secrets/{ca_password,jwk_password}`.
+- Authentik: groups `rustdesk-helpdesk` and `rustdesk-ops`. alice is in both, bob is in ops only. Public OAuth2 apps `step-ca` and `step-ca-lab` with grants auth-code, refresh and device-code, and redirects `http://127\.0\.0\.1:[0-9]+(/.*)?` and the OOB URN. The scope mapping "ZT email and groups" puts `groups` under the `email` scope, because `step oauth` asks only for `openid email`.
+- id_token issuer: `http://192.168.0.214:9000/application/o/<slug>/`, built from the request host, so everyone must use the IP. Authentik is plain http in the lab only; production needs https.
+- Provisioners: `devices`, `devices-lab` (JWK), `authentik`, `authentik-lab` (OIDC). Validity is min 5m, max and default 24h. step-ca backdates `notBefore` by 1m, so a certificate lasts 24h1m.
+- The OID arc changed twice: Go's x509 parser rejects any OID component of 2^31 or more. It is now the placeholder `1.3.6.1.4.1.32473.946368395` (see `docs/zt/cert-profile.md`).
+- Headless login for tests: `python3 ~/zt/server/scripts/oidc-login.py alice "$ALICE_PASSWORD" [client_id]` prints an id_token. Interactive login: `step ca sign --provisioner authentik --console csr crt` (device flow).
+- Verified by the lead, 2026-10-30:
+  - `devices` issues a URI SAN with clientAuth.
+  - `devices-lab` adds `ARC.2` (`05 00`).
+  - `authentik` issues email SAN `alice@zt.lab`, the `iss#sub` URI and `ARC.1` = UTF8String `["rustdesk-helpdesk","rustdesk-ops"]`.
+  - `authentik-lab` issues the same plus `ARC.2`.
+  - `--not-after 25h` is refused.
+- Reachability: from the Mac and from rustdesk-peer, `curl` to `:9100/health` and to `:9000/-/health/live/` succeeds. There is no firewall on the server (ufw inactive), and the Mac sees no filtering.
+
+Host prerequisite: `/etc/systemd/system/docker.service.d/godebug.conf` sets `Environment=GODEBUG=tlsmlkem=0`. Without it, Docker image pulls time out on this network, which drops Go's post-quantum ClientHello. Install the `step` CLI 0.30.2 deb on the server.
+
+Rebuild from scratch (from the repo root on 192.168.0.215):
+```
+tar -C zt -cf - server | ssh rustdesk-server 'mkdir -p ~/zt && tar -C ~/zt -xmf -'
+ssh rustdesk-server 'cd ~/zt/server && ./gen-env.sh && docker compose --profile lab down -v && docker compose --profile lab up -d'
+# ~3 min until step-ca is healthy (it waits for the Authentik blueprints)
+ssh rustdesk-server 'cd ~/zt/server && docker compose --profile lab exec -T step-ca step certificate fingerprint /home/step/certs/root_ca.crt'
+step ca bootstrap --ca-url https://192.168.0.214:9100 --fingerprint <fp>
+```
+To restart, use `docker compose --profile lab restart`. `start.sh` holds step-ca until Authentik is up, because otherwise step-ca disables the OIDC provisioners until its next restart.
+
+### Windows build host (192.168.0.215, 2026-10-30)
+- VS 2022 Build Tools 17.14 (MSVC 14.44.35207, Windows SDK 10.0.26100.0). LLVM 15.0.6 in `C:\Program Files\LLVM`. vcpkg in `C:\vcpkg` at commit 9e593bb18e, with dependencies installed by `vcpkg install --triplet x64-windows-static --x-install-root=C:/vcpkg/installed` (`VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static`). Python 3.12.10, CMake 4.4.4, step 0.31.0, Flutter 3.24.5 in `C:\flutter`. Docker is not installed (not needed).
+- User env: `VCPKG_ROOT=C:\vcpkg`, `LIBCLANG_PATH=C:\Program Files\LLVM\bin`. PATH includes LLVM, Python and `C:\flutter\bin`.
+- `cargo check` of the root package (default features) passes. `--features flutter` needs the gitignored `src/bridge_generated.rs`, which comes from CI codegen and is not available locally yet.
+- Claude's shell runs in **session 0**. The console desktop is session 1. Anything that shows a Windows Hello prompt must be launched into session 1, e.g. with `schtasks /RU rustdesk /IT`.
+- Windows Hello PIN is provisioned for `rustdesk` on both Windows hosts (`KeyCredentialManager.IsSupportedAsync()` = True). `dsregcmd`'s `NgcSet: NO` is misleading from session 0.
+
+### rustdesk-peer (192.168.0.216)
+- step 0.31.0 installed machine-wide (`C:\Program Files\WinGet\Links` on the machine PATH, so LocalSystem can find it). VC++ 2015-2022 x64 redistributable 14.51.36247.0.
+
+### Spike 1: Passport key, CSR, `step ca sign` through Authentik OIDC (2026-10-30), passed
+- Code: `zt/spike/win-passport/`. Run artifacts are in `C:\Users\rustdesk\zt-spike\`. The Hello key `zt-spike` is still present for user rustdesk.
+- RSA-2048 key. Each signature shows one Hello dialog. The CSR verifies, and the authentik provisioner issued an Operator certificate with the email SAN and the groups extension. The public key matches. Details are in `zt/spike/win-passport/NOTES.md`.
+- The first dialog opened behind other windows. A windowless process must anchor the prompt with `RequestCreateForWindowAsync` / `RequestSignForWindowAsync`.
+
+### Spike 2: TPM machine key used as LocalSystem (2026-10-30), passed
+- Code: `zt/spike/win-tpm/`, run on rustdesk-peer. Everything on the peer has been cleaned up: key, tasks, temporary user `ztstd`, `C:\zt-spike`.
+- The ECDSA P-256 key is in `MS_PLATFORM_CRYPTO_PROVIDER` with `NCRYPT_MACHINE_KEY_FLAG`. It was created by SYSTEM and reopened by name in separate SYSTEM processes. Private export is refused (`0x8009000A`). A standard user is denied (`0x80090010`). Elevated admins can sign with it, but can't export it.
+- The CSR verifies, and the `devices` provisioner issued a Device certificate with the same public key. The key survived a reboot (agent's evidence; details in `zt/spike/win-tpm/NOTES.md`).
+- SYSTEM was tested through `schtasks /RU SYSTEM`, not inside a real service host. That gets verified in M2 with the RustDesk service.
+- After `shutdown /r`, the peer took about 25 minutes to come back. Avoid rebooting it unless a test needs it.

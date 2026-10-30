@@ -1,0 +1,10 @@
+[package]
+name = "win-passport"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+windows = { version = "*", features = ["Security_Credentials", "Storage_Streams", "Win32_System_WinRT", "Win32_System_Console", "Win32_Foundation", "Foundation", "Security_Cryptography", "Security_Cryptography_Core", "Win32_UI_WindowsAndMessaging", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
+rcgen = { version = "*", default-features = false, features = ["pem", "ring"] }

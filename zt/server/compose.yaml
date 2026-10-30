@@ -1,0 +1,120 @@
+# Lab identity stack: Authentik (OIDC) + step-ca. Run: docker compose --profile lab up -d
+# hbbs / hbbr / policy-api join later in the default profile; ports 21114-21119 are reserved for them.
+name: zt
+
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.8.5}
+  restart: unless-stopped
+  profiles: [lab]
+  env_file: .env
+  environment:
+    AUTHENTIK_POSTGRESQL__HOST: authentik-db
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS:?run ./gen-env.sh}
+    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?run ./gen-env.sh}
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+  depends_on:
+    authentik-db:
+      condition: service_healthy
+  volumes:
+    - ./blueprints:/blueprints/custom:ro
+    - authentik-data:/data
+
+services:
+  authentik-db:
+    image: docker.io/library/postgres:16-alpine
+    profiles: [lab]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${PG_PASS:?run ./gen-env.sh}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    volumes:
+      - authentik-db:/var/lib/postgresql/data
+
+  authentik-server:
+    <<: *authentik
+    command: server
+    ports:
+      - "0.0.0.0:${AUTHENTIK_PORT_HTTP:-9000}:9000"
+      - "0.0.0.0:${AUTHENTIK_PORT_HTTPS:-9443}:9443"
+    healthcheck:
+      test: ["CMD", "ak", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  authentik-worker:
+    <<: *authentik
+    command: worker
+    healthcheck:
+      test: ["CMD", "ak", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  step-ca-init:
+    image: smallstep/step-ca:${STEP_CA_TAG:-0.30.2}
+    profiles: [lab]
+    restart: "no"
+    entrypoint: ["sh", "/init/init.sh"]
+    environment:
+      ZT_HOST: ${ZT_HOST:?}
+      AUTHENTIK_PORT_HTTP: ${AUTHENTIK_PORT_HTTP:-9000}
+    secrets: [ca_password, jwk_password]
+    depends_on:
+      authentik-server:
+        condition: service_healthy
+    volumes:
+      - step:/home/step
+      - ./step-ca:/init:ro
+
+  step-ca:
+    image: smallstep/step-ca:${STEP_CA_TAG:-0.30.2}
+    profiles: [lab]
+    restart: unless-stopped
+    entrypoint: ["sh", "/init/start.sh"]
+    environment:
+      ZT_HOST: ${ZT_HOST:?}
+      AUTHENTIK_PORT_HTTP: ${AUTHENTIK_PORT_HTTP:-9000}
+    ports:
+      - "0.0.0.0:${STEP_CA_PORT:-9100}:9000"
+    secrets: [ca_password]
+    depends_on:
+      step-ca-init:
+        condition: service_completed_successfully
+      authentik-server:
+        condition: service_healthy
+      authentik-worker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "step", "ca", "health", "--ca-url", "https://localhost:9000", "--root", "/home/step/certs/root_ca.crt"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    volumes:
+      - step:/home/step
+      - ./step-ca/templates:/templates:ro
+      - ./step-ca:/init:ro
+
+secrets:
+  ca_password:
+    file: ./secrets/ca_password
+  jwk_password:
+    file: ./secrets/jwk_password
+
+volumes:
+  authentik-db:
+  authentik-data:
+  step:

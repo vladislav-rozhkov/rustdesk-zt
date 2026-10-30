@@ -1,0 +1,111 @@
+version: 1
+metadata:
+  name: RustDesk ZT lab
+  labels:
+    blueprints.goauthentik.io/instantiate: "true"
+entries:
+  - model: authentik_core.group
+    id: grp-helpdesk
+    identifiers:
+      name: rustdesk-helpdesk
+  - model: authentik_core.group
+    id: grp-ops
+    identifiers:
+      name: rustdesk-ops
+
+  - model: authentik_core.user
+    identifiers:
+      username: alice
+    attrs:
+      name: Alice
+      email: alice@zt.lab
+      is_active: true
+      path: users
+      password: !Env ALICE_PASSWORD
+      groups:
+        - !KeyOf grp-ops
+        - !KeyOf grp-helpdesk
+  - model: authentik_core.user
+    identifiers:
+      username: bob
+    attrs:
+      name: Bob
+      email: bob@zt.lab
+      is_active: true
+      path: users
+      password: !Env BOB_PASSWORD
+      groups:
+        - !KeyOf grp-ops
+
+  # step asks only for "openid email", so groups ride on the email scope (replacing the stock email
+  # mapping, which reports email_verified=false and makes step-ca drop the email SAN). The separate
+  # `groups` scope is offered as well.
+  - model: authentik_providers_oauth2.scopemapping
+    id: map-groups-email
+    identifiers:
+      name: ZT email and groups
+    attrs:
+      scope_name: email
+      expression: |
+        return {
+            "email": request.user.email,
+            "email_verified": True,
+            "groups": sorted(g.name for g in request.user.ak_groups.all()),
+        }
+  - model: authentik_providers_oauth2.scopemapping
+    id: map-groups
+    identifiers:
+      name: ZT groups
+    attrs:
+      scope_name: groups
+      expression: |
+        return {"groups": sorted(g.name for g in request.user.ak_groups.all())}
+
+  - model: authentik_providers_oauth2.oauth2provider
+    id: prov-step-ca
+    identifiers:
+      name: step-ca
+    attrs: &provider-attrs
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      client_type: public
+      grant_types:
+        - authorization_code
+        - refresh_token
+        - urn:ietf:params:oauth:grant-type:device_code
+      client_id: step-ca
+      redirect_uris:
+        - matching_mode: regex
+          url: 'http://127\.0\.0\.1:[0-9]+(/.*)?'
+        - matching_mode: strict
+          url: urn:ietf:wg:oauth:2.0:oob
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      include_claims_in_id_token: true
+      access_code_validity: minutes=1
+      access_token_validity: minutes=10
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !KeyOf map-groups-email
+        - !KeyOf map-groups
+  - model: authentik_core.application
+    identifiers:
+      slug: step-ca
+    attrs:
+      name: step-ca
+      provider: !KeyOf prov-step-ca
+
+  # Second client so that `authentik-lab` has its own issuer/client_id pair in step-ca.
+  - model: authentik_providers_oauth2.oauth2provider
+    id: prov-step-ca-lab
+    identifiers:
+      name: step-ca-lab
+    attrs:
+      <<: *provider-attrs
+      client_id: step-ca-lab
+  - model: authentik_core.application
+    identifiers:
+      slug: step-ca-lab
+    attrs:
+      name: step-ca-lab
+      provider: !KeyOf prov-step-ca-lab

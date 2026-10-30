@@ -1,0 +1,15 @@
+[package]
+name = "win-tpm-spike"
+version = "0.0.0"
+edition = "2021"
+
+[[bin]]
+name = "spike"
+path = "src/main.rs"
+
+[dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+windows = { version = "0.62", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Security"] }
+sha2 = "0.10"
+
+[workspace]

@@ -1,0 +1,18 @@
+[package]
+name = "mac-keychain-spike"
+version = "0.0.0"
+edition = "2021"
+
+[[bin]]
+name = "spike"
+path = "src/main.rs"
+
+[dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+security-framework = "3"
+security-framework-sys = "2"
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+sha2 = "0.10"
+
+[workspace]

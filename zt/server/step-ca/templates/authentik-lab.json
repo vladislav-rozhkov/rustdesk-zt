@@ -1,0 +1,10 @@
+{
+  "subject": {{ toJson .Subject }},
+  "sans": {{ toJson .SANs }},
+  "keyUsage": ["digitalSignature"],
+  "extKeyUsage": ["clientAuth"],
+  "extensions": [
+    {"id": "1.3.6.1.4.1.32473.946368395.1", "critical": false, "value": "{{ asn1Enc (printf "utf8:%s" (toJson .Token.groups)) }}"},
+    {"id": "1.3.6.1.4.1.32473.946368395.2", "critical": false, "value": "BQA="}
+  ]
+}
