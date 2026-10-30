@@ -27,7 +27,7 @@ use_rubato = ["rubato"]
 use_dasp = ["dasp"]
 flutter = ["flutter_rust_bridge"]
 # Zero Trust access (docs/adr/0001); every fork build enables it.
-zero-trust = ["zt"]
+zero-trust = ["zt", "zt/tls", "dep:rcgen"]
 # Software keys and `lab` certificates; never in a release (docs/adr/0011).
 zt-lab = ["zero-trust"]
 default = ["use_dasp"]
@@ -59,6 +59,7 @@ scrap = { path = "libs/scrap", features = ["wayland"] }
 hbb_common = { path = "libs/hbb_common", features = ["webrtc"] }
 base = { path = "libs/base" }
 zt = { path = "libs/zt", optional = true }
+rcgen = { version = "0.13", features = ["x509-parser"], optional = true }
 serde_derive = "1.0"
 serde = "1.0"
 serde_json = "1.0"
@@ -279,6 +280,7 @@ os-version = "0.2"
 hound = "3.5"
 docopt = "1.1"
 tokio = "1.44"
+ring = "0.17"
 
 [package.metadata.bundle]
 name = "RustDesk"
