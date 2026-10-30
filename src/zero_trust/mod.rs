@@ -2,6 +2,7 @@
 //! `docs/zt/contracts.md`; verification and policy logic live in the `zt` crate.
 
 pub mod anchors;
+pub mod cm;
 pub mod client;
 pub mod device;
 pub mod enroll;

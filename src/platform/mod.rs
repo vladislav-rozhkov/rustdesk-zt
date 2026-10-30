@@ -29,6 +29,9 @@ pub mod android_log;
 #[cfg(feature = "zero-trust")]
 pub mod zt_keys;
 
+#[cfg(feature = "zero-trust")]
+pub mod zt_consent;
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use base::message_proto::CursorData;
 #[cfg(all(
