@@ -79,11 +79,11 @@ pub struct PassportKey {
     spki: Vec<u8>,
 }
 
-fn werr(what: &str, e: windows::core::Error) -> hbb_common::anyhow::Error {
+pub(crate) fn werr(what: &str, e: windows::core::Error) -> hbb_common::anyhow::Error {
     anyhow!("{what} failed: 0x{:08X} {}", e.code().0 as u32, e.message())
 }
 
-fn init_winrt() {
+pub(crate) fn init_winrt() {
     // Ignored on purpose: S_FALSE or a different apartment already set up on this thread is fine.
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
 }
@@ -103,7 +103,7 @@ unsafe extern "system" fn first_own_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
 // The foreground window when it is ours, else any visible top-level RustDesk window, else
 // whatever is in front.
-fn anchor_window() -> Option<WindowId> {
+pub(crate) fn anchor_window() -> Option<WindowId> {
     let foreground = unsafe { GetForegroundWindow() };
     let mut pid = 0u32;
     if !foreground.is_invalid() {

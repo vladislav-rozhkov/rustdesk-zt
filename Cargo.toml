@@ -157,6 +157,7 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
     "Foundation",
     "Security_Credentials",
+    "Security_Credentials_UI",
     "Security_Cryptography",
     "Security_Cryptography_Core",
     "Storage_Streams",
