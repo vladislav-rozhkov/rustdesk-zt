@@ -3,6 +3,7 @@
 
 pub mod anchors;
 pub mod client;
+pub mod device;
 pub mod enroll;
 pub mod keys;
 pub mod kx;

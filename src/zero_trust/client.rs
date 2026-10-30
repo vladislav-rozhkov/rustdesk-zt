@@ -76,8 +76,7 @@ async fn login(
     let device_msg = transcript.signed_bytes(Purpose::AssistantDevice);
     let operator_msg = transcript.signed_bytes(Purpose::AssistantOperator);
     let proofs = tokio::task::spawn_blocking(move || -> ResultType<_> {
-        let device_chain =
-            material::read_chain(material::DEVICE_CHAIN)?.ok_or_else(|| anyhow!(MSG_NOT_ENROLLED))?;
+        let device_chain = material::device_chain()?.ok_or_else(|| anyhow!(MSG_NOT_ENROLLED))?;
         let device = keys::open(KeyRole::Device)?.ok_or_else(|| anyhow!(MSG_NOT_ENROLLED))?;
         let operator_chain = material::read_chain(material::OPERATOR_CHAIN)?
             .ok_or_else(|| anyhow!(MSG_NO_OPERATOR))?;

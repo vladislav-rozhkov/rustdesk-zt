@@ -610,6 +610,19 @@ pub enum Data {
     /// Request `None`; reply `Some(spki)` of the Device key, or `None` if there is none.
     #[cfg(feature = "zero-trust")]
     ZtDevicePublicKey(Option<Vec<u8>>),
+    /// Request `None`; reply `Some(chain)`, empty if the Device is not enrolled. `None` in
+    /// reply means the request was refused.
+    #[cfg(feature = "zero-trust")]
+    ZtDeviceChain(Option<Vec<Vec<u8>>>),
+    /// Starts Device enrollment; the reply is `ZtDeviceStatus(Some(..))`.
+    #[cfg(feature = "zero-trust")]
+    ZtEnrollDevice,
+    /// Cancels it; the reply is `ZtDeviceStatus(Some(..))`.
+    #[cfg(feature = "zero-trust")]
+    ZtEnrollCancel,
+    /// Request `None`; reply `Some(status)`, or `None` if the request was refused.
+    #[cfg(feature = "zero-trust")]
+    ZtDeviceStatus(Option<crate::zero_trust::device::DeviceStatus>),
 }
 
 /// The default for a `hot_measured` that is not on the wire at all; see the field's docs.
@@ -666,7 +679,12 @@ pub async fn start(postfix: &str) -> ResultType<()> {
                                     if postfix == crate::POSTFIX_SERVICE
                                         && matches!(
                                             &data,
-                                            Data::ZtSign { .. } | Data::ZtDevicePublicKey(None)
+                                            Data::ZtSign { .. }
+                                                | Data::ZtDevicePublicKey(None)
+                                                | Data::ZtDeviceChain(None)
+                                                | Data::ZtEnrollDevice
+                                                | Data::ZtEnrollCancel
+                                                | Data::ZtDeviceStatus(None)
                                         )
                                     {
                                         handle(data, &mut stream).await;
@@ -1270,6 +1288,11 @@ async fn handle(data: Data, stream: &mut Connection) {
         Data::ZtSign { .. } | Data::ZtDevicePublicKey(None) => {
             crate::zero_trust::keys::handle_ipc(stream, data).await
         }
+        #[cfg(feature = "zero-trust")]
+        Data::ZtDeviceChain(None)
+        | Data::ZtEnrollDevice
+        | Data::ZtEnrollCancel
+        | Data::ZtDeviceStatus(None) => crate::zero_trust::device::handle_ipc(stream, data).await,
         Data::WaylandScreencastRestoreToken((key, value)) => {
             let v = if value == "get" {
                 let opt = get_local_option(key.clone());

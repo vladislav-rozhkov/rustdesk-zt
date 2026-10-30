@@ -251,13 +251,14 @@ fn write_atomic(path: &Path, data: &[u8]) -> ResultType<()> {
 }
 
 fn read_chain(file: &str) -> Option<Vec<Vec<u8>>> {
-    let pem = fs::read_to_string(zt_dir().join(file)).ok()?;
-    pem_decode_all(&pem, "CERTIFICATE")
+    super::material::read_chain(file)
         .ok()
+        .flatten()
         .filter(|c| !c.is_empty())
 }
 
-/// The Device chain on disk, if it chains to the pinned root. Dates are not checked.
+/// The Device chain on disk, if it chains to the pinned root. Dates are not checked. Only the
+/// process that holds the Device key has the file; the others use `material::device_chain`.
 pub fn device_chain() -> Option<Vec<Vec<u8>>> {
     let chain = read_chain(DEVICE_FILE)?;
     verify_chain(&chain, Kind::Device, &anchors::cert_anchors(), now_unix()).ok()?;
@@ -855,7 +856,7 @@ fn operator_provisioner() -> &'static str {
 /// Runs the OIDC flow through `step` in the user's browser, stores the Operator certificate
 /// and uploads it. The key prompts for user presence on the CSR signature.
 pub async fn enroll_operator() -> ResultType<Vec<Vec<u8>>> {
-    let Some(device_chain) = device_chain() else {
+    let Some(device_chain) = blocking(super::material::device_chain).await? else {
         bail!("this Device is not enrolled yet; enroll the Device first");
     };
     let key = blocking(|| open_or_create(KeyRole::Operator)).await?;

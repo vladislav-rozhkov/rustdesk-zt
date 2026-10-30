@@ -89,7 +89,7 @@ impl ZtKey for DeviceKeyProxy {
 
 // The key traits are synchronous, so the exchange runs on its own thread with its own runtime:
 // callers may or may not be inside a Tokio runtime, and blocking one is not allowed.
-fn request(request: Data) -> ResultType<Data> {
+pub(super) fn request(request: Data) -> ResultType<Data> {
     std::thread::Builder::new()
         .name("zt-key-ipc".to_owned())
         .spawn(move || {

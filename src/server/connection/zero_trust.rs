@@ -155,7 +155,7 @@ impl Connection {
             .transcript("", &Config::get_id(), &nonce)
             .signed_bytes(Purpose::AssisteeDevice);
         let (chain, signature) = tokio::task::spawn_blocking(move || -> ResultType<_> {
-            let chain = material::read_chain(material::DEVICE_CHAIN)?
+            let chain = material::device_chain()?
                 .ok_or_else(|| anyhow!(crate::zero_trust::MSG_NOT_ENROLLED))?;
             let key = crate::zero_trust::keys::open(crate::zero_trust::keys::KeyRole::Device)?
                 .ok_or_else(|| anyhow!(crate::zero_trust::MSG_NOT_ENROLLED))?;
