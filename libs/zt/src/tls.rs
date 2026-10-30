@@ -134,8 +134,7 @@ impl ServerCertVerifier for PinnedRootVerifier {
 }
 
 /// A `SigningKey` over a key held elsewhere. Only P-256 ECDSA can sign TLS 1.3
-/// CertificateVerify: TLS 1.3 forbids PKCS#1 v1.5 there, so an RSA signer offers no scheme and
-/// no client certificate is sent.
+/// CertificateVerify: TLS 1.3 forbids PKCS#1 v1.5 there, so `client_config` refuses RSA signers.
 #[derive(Debug)]
 struct RemoteKey(Arc<dyn RemoteSigner>);
 
@@ -215,6 +214,9 @@ pub fn client_config(
 ) -> Result<ClientConfig, TlsError> {
     if chain.is_empty() {
         return Err(TlsError::BadChain);
+    }
+    if signer.alg() != SigAlg::EcdsaP256Sha256 {
+        return Err(TlsError::BadKey);
     }
     let chain = chain.into_iter().map(CertificateDer::from).collect();
     let key = CertifiedKey::new(chain, Arc::new(RemoteKey(signer)));
@@ -670,14 +672,13 @@ mod tests {
     }
 
     #[test]
-    fn rsa_signer_sends_no_certificate() {
+    fn rsa_signer_is_refused() {
         let pki = Pki::new();
         let dev = device(&pki, Leaf::device("1"));
-        let client_cfg = client_config(dev.0, Arc::new(RsaStub), fp(&pki)).unwrap();
-        let (chain, key) = good_server(&pki);
-        let server_cfg = server_config(chain, key, pki.anchors(false), true).unwrap();
-        let r = handshake(client_cfg, server_cfg, NAME, now() as u64);
-        r.result.expect_err("RSA cannot authenticate under TLS 1.3");
+        assert_eq!(
+            client_config(dev.0, Arc::new(RsaStub), fp(&pki)).unwrap_err(),
+            TlsError::BadKey
+        );
     }
 
     #[test]

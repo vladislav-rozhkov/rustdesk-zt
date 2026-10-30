@@ -222,6 +222,23 @@ fn parse_groups(value: &[u8]) -> Result<Vec<String>, Reject> {
 
 /// Verifies a leaf-first chain ending in the pinned root. See `DESIGN.md` § cert.
 ///
+/// The DER certificates of a PEM chain file, in file order. Anything but
+/// `CERTIFICATE` blocks gives `Malformed`.
+pub fn chain_from_pem(pem: &[u8]) -> Result<Vec<Vec<u8>>, Reject> {
+    let mut chain = Vec::new();
+    for block in x509_parser::pem::Pem::iter_from_buffer(pem) {
+        let block = block.map_err(|_| Reject::Malformed)?;
+        if block.label != "CERTIFICATE" {
+            return Err(Reject::Malformed);
+        }
+        chain.push(block.contents);
+    }
+    if chain.is_empty() {
+        return Err(Reject::EmptyChain);
+    }
+    Ok(chain)
+}
+
 /// Identity SAN rules: evidence of the other kind (an email SAN on a Device
 /// request, or an `urn:rustdesk-zt:` URI on an Operator request) gives
 /// `WrongKind`; a wrong count of identity SANs of the requested kind gives
@@ -556,6 +573,22 @@ mod tests {
     };
     use crate::spki_fingerprint;
     use rcgen::{BasicConstraints, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
+
+    #[test]
+    fn pem_chain_roundtrips_in_order() {
+        use base64::Engine;
+        let block = |label: &str, der: &[u8]| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+            format!("-----BEGIN {label}-----\n{b64}\n-----END {label}-----\n")
+        };
+        let pki = Pki::new();
+        let chain = pki.chain(&p256(), Leaf::device("1"));
+        let pem: String = chain.iter().map(|der| block("CERTIFICATE", der)).collect();
+        assert_eq!(chain_from_pem(pem.as_bytes()).unwrap(), chain);
+        assert_eq!(chain_from_pem(b"").unwrap_err(), Reject::EmptyChain);
+        let key = block("PRIVATE KEY", &[1, 2, 3]);
+        assert_eq!(chain_from_pem(key.as_bytes()).unwrap_err(), Reject::Malformed);
+    }
 
     fn p256() -> KeyPair {
         KeyPair::generate().unwrap()
