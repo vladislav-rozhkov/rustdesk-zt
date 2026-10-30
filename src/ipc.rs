@@ -601,6 +601,15 @@ pub enum Data {
         #[serde(default = "legacy_hot_measured")]
         hot_measured: bool,
     },
+    #[cfg(feature = "zero-trust")]
+    ZtSign {
+        message: Vec<u8>,
+    },
+    #[cfg(feature = "zero-trust")]
+    ZtSigned(Result<Vec<u8>, String>),
+    /// Request `None`; reply `Some(spki)` of the Device key, or `None` if there is none.
+    #[cfg(feature = "zero-trust")]
+    ZtDevicePublicKey(Option<Vec<u8>>),
 }
 
 /// The default for a `hot_measured` that is not on the wire at all; see the field's docs.
@@ -653,6 +662,16 @@ pub async fn start(postfix: &str) -> ResultType<()> {
                                     //
                                     // Keep this explicit branch to avoid policy drift between `_service` and
                                     // uinput IPC paths while still minimizing exposed message surface here.
+                                    #[cfg(all(feature = "zero-trust", target_os = "macos"))]
+                                    if postfix == crate::POSTFIX_SERVICE
+                                        && matches!(
+                                            &data,
+                                            Data::ZtSign { .. } | Data::ZtDevicePublicKey(None)
+                                        )
+                                    {
+                                        handle(data, &mut stream).await;
+                                        continue;
+                                    }
                                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                                     if postfix == crate::POSTFIX_SERVICE {
                                         if matches!(&data, Data::SyncConfig(_)) {
@@ -1246,6 +1265,10 @@ async fn handle(data: Data, stream: &mut Connection) {
                     scrap::hwcodec::HwCodecConfig::set(v);
                 }
             }
+        }
+        #[cfg(feature = "zero-trust")]
+        Data::ZtSign { .. } | Data::ZtDevicePublicKey(None) => {
+            crate::zero_trust::keys::handle_ipc(stream, data).await
         }
         Data::WaylandScreencastRestoreToken((key, value)) => {
             let v = if value == "get" {

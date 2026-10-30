@@ -1,0 +1,34 @@
+[package]
+name = "m2a-check"
+version = "0.0.0"
+edition = "2021"
+
+# Throwaway lab harness for the M2 key store backends. It compiles the product backend files
+# (src/platform/zt_keys/*.rs) unchanged through #[path], so what runs here is what ships.
+
+[features]
+client-only = []
+
+[dependencies]
+hbb_common = { path = "hbb_common" }
+anyhow = "1"
+sha2 = "0.10"
+zt = { path = "../../../libs/zt" }
+windows-future = "0.2"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_WindowsAndMessaging",
+    "Foundation",
+    "Security_Credentials",
+    "Security_Cryptography",
+    "Security_Cryptography_Core",
+    "Storage_Streams",
+    "UI",
+] }
+
+[workspace]
