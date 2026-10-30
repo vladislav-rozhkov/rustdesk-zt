@@ -69,6 +69,17 @@ step ca bootstrap --ca-url https://192.168.0.214:9100 --fingerprint <fp>
 ```
 To restart, use `docker compose --profile lab restart`. `start.sh` holds step-ca until Authentik is up, because otherwise step-ca disables the OIDC provisioners until its next restart.
 
+### Policy API (M4, `zt/server/policy-api/`, Compose service `policy-api`, default profile)
+
+- Ports: 21120/tcp https (published), 21121/tcp https (internal broker-policy listener, not published). Both use the `services` certificate. `ZT_LAB=true` in `.env` selects `devices-lab` for Device tokens and accepts lab certificates.
+- New step-ca JWK provisioner `services` (serverAuth + clientAuth, 24h, template `templates/services.json`). `init.sh` adds it to an existing CA without a rebuild: `docker compose --profile lab run --rm step-ca-init && docker compose --profile lab restart step-ca`. hbbs/hbbr (M5) use the same provisioner. The Policy API container runs `step ca certificate` at start and `step ca renew` every 12 h; the server reloads the file.
+- Authentik app `policy-api` (confidential, redirect `https://192.168.0.214:21120/auth/callback`) comes from the blueprint; its secret is `POLICY_API_OIDC_SECRET` in `.env` and `secrets/policy_api_oidc_secret`.
+- Secrets (server only): `secrets/policy_key` (Ed25519 PKCS#8, made with `policy-api keygen`), `secrets/broker_token`, `secrets/policy_api_oidc_secret`, `secrets/jwk_password`. First time: `./gen-env.sh`, build the image, then `docker run --rm --user root -v $PWD/secrets:/out zt-policy-api:local keygen /out/policy_key` (prints the public key hex for `ZT_POLICY_PUBLIC_KEY`), `sudo chown rustdesk secrets/policy_key; chmod 600 secrets/policy_key`.
+- Sync and build (the `zt` crate is a named build context, so `libs/zt` must sit at `~/zt/libs/zt`; files must be LF, not CRLF):
+  `tar -C libs -cf - zt | ssh rustdesk-server 'mkdir -p ~/zt/libs && tar -C ~/zt/libs -xmf -'`, then on the server `BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose --profile lab up -d --build policy-api` (the variable lets buildx read the context outside the project directory).
+- Checks: `python3 scripts/helpdesk.py alice "$ALICE_PASSWORD"` logs in headlessly (bob gets 403), and `scripts/lab-device-demo.sh` runs register, approve, token and `step ca sign` end to end.
+- A CSR for `step ca sign --token` needs CN and SAN both equal to `urn:rustdesk-zt:id:<id>` (step-ca checks the CSR against the token subject and SANs).
+
 ### Windows build host (192.168.0.215, 2026-10-30)
 - VS 2022 Build Tools 17.14 (MSVC 14.44.35207, Windows SDK 10.0.26100.0). LLVM 15.0.6 in `C:\Program Files\LLVM`. vcpkg in `C:\vcpkg` at commit 9e593bb18e, with dependencies installed by `vcpkg install --triplet x64-windows-static --x-install-root=C:/vcpkg/installed` (`VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static`). Python 3.12.10, CMake 4.4.4, step 0.31.0, Flutter 3.24.5 in `C:\flutter`. Docker is not installed (not needed).
 - User env: `VCPKG_ROOT=C:\vcpkg`, `LIBCLANG_PATH=C:\Program Files\LLVM\bin`. PATH includes LLVM, Python and `C:\flutter\bin`.

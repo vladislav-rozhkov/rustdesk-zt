@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+pub mod broker;
 pub mod cert;
 pub mod cooldown;
 pub mod policy;

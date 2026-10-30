@@ -109,3 +109,36 @@ entries:
     attrs:
       name: step-ca-lab
       provider: !KeyOf prov-step-ca-lab
+
+  # Helpdesk login for the Policy API: confidential client, authorization code + PKCE. The
+  # Policy API requires the `rustdesk-helpdesk` group in the id_token (from the email scope mapping).
+  - model: authentik_providers_oauth2.oauth2provider
+    id: prov-policy-api
+    identifiers:
+      name: policy-api
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      client_type: confidential
+      grant_types:
+        - authorization_code
+      client_id: policy-api
+      client_secret: !Env POLICY_API_OIDC_SECRET
+      redirect_uris:
+        - matching_mode: strict
+          url: https://192.168.0.214:21120/auth/callback
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      include_claims_in_id_token: true
+      access_code_validity: minutes=1
+      access_token_validity: minutes=10
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !KeyOf map-groups-email
+        - !KeyOf map-groups
+  - model: authentik_core.application
+    identifiers:
+      slug: policy-api
+    attrs:
+      name: policy-api
+      provider: !KeyOf prov-policy-api
