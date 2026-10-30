@@ -27,6 +27,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
+import '../widgets/zt_settings.dart';
 
 const double _kTabWidth = 200;
 const double _kTabHeight = 42;
@@ -1038,7 +1039,8 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
               block: locked,
               child: Column(children: [
                 permissions(context),
-                password(context),
+                if (bind.mainZtEnabled()) ...ztSecurity(context),
+                if (!bind.mainZtEnabled()) password(context),
                 _Card(title: '2FA', children: [tfa()]),
                 if (!isChangeIdDisabled())
                   _Card(title: 'ID', children: [changeId()]),
@@ -1449,6 +1451,35 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
             if (usePassword) radios[2],
           ]);
         })));
+  }
+
+  List<Widget> ztSecurity(BuildContext context) {
+    const modeKeys = ['click', 'certificate', 'unattended'];
+    return [
+      ChangeNotifierProvider.value(
+          value: gFFI.serverModel,
+          child: Consumer<ServerModel>(builder: ((context, model, child) {
+            final modeValues = [
+              translate('Accept sessions via click'),
+              translate('Accept sessions with Windows Hello or Touch ID'),
+              translate('Accept sessions by policy without a prompt'),
+            ];
+            var modeInitialKey = model.approveMode;
+            if (!modeKeys.contains(modeInitialKey)) {
+              modeInitialKey = 'certificate';
+            }
+            return _Card(title: 'Accept sessions', children: [
+              ComboBox(
+                enabled: !locked && !isOptionFixed(kOptionApproveMode),
+                keys: modeKeys,
+                values: modeValues,
+                initialKey: modeInitialKey,
+                onChanged: (key) => model.setApproveMode(key),
+              ).marginOnly(left: _kContentHMargin),
+            ]);
+          }))),
+      _Card(title: 'Zero trust', children: [ZtSettingsSection()]),
+    ];
   }
 
   Widget more(BuildContext context) {

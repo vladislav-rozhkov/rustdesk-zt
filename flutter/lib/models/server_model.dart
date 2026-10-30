@@ -685,6 +685,20 @@ class ServerModel with ChangeNotifier {
   }
 
   void sendLoginResponse(Client client, bool res) async {
+    if (res && client.zt != null) {
+      final reason = await bind.cmZtAccept(connId: client.id);
+      if (reason.isNotEmpty) {
+        showToast('${translate("Failed to accept the session")}: $reason');
+        return;
+      }
+      if (!client.isFileTransfer && !client.isTerminal) {
+        parent.target?.invokeMethod("start_capture");
+      }
+      parent.target?.invokeMethod("cancel_notification", client.id);
+      client.authorized = true;
+      notifyListeners();
+      return;
+    }
     if (res) {
       bind.cmLoginRes(connId: client.id, res: res);
       if (!client.isFileTransfer && !client.isTerminal) {
@@ -806,6 +820,48 @@ enum ClientType {
   terminal,
 }
 
+class ZtIdentity {
+  String user = "";
+  List<String> groups = [];
+  String deviceId = "";
+  String deviceSubject = "";
+  String deviceFingerprint = "";
+  bool lab = false;
+  bool unregistered = false;
+  bool unreliableClock = false;
+  bool bundleExpired = false;
+  bool changePending = false;
+  bool confirmPresence = false;
+
+  ZtIdentity.fromJson(Map<String, dynamic> json) {
+    user = json['user'] ?? '';
+    groups = List<String>.from(json['groups'] ?? const []);
+    deviceId = json['device_id'] ?? '';
+    deviceSubject = json['device_subject'] ?? '';
+    deviceFingerprint = json['device_fingerprint'] ?? '';
+    lab = json['lab'] ?? false;
+    unregistered = json['unregistered'] ?? false;
+    unreliableClock = json['unreliable_clock'] ?? false;
+    bundleExpired = json['bundle_expired'] ?? false;
+    changePending = json['change_pending'] ?? false;
+    confirmPresence = json['confirm_presence'] ?? false;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'user': user,
+        'groups': groups,
+        'device_id': deviceId,
+        'device_subject': deviceSubject,
+        'device_fingerprint': deviceFingerprint,
+        'lab': lab,
+        'unregistered': unregistered,
+        'unreliable_clock': unreliableClock,
+        'bundle_expired': bundleExpired,
+        'change_pending': changePending,
+        'confirm_presence': confirmPresence,
+      };
+}
+
 class Client {
   int id = 0; // client connections inner count id
   bool authorized = false;
@@ -828,6 +884,8 @@ class Client {
   bool fromSwitch = false;
   bool inVoiceCall = false;
   bool incomingVoiceCall = false;
+
+  ZtIdentity? zt;
 
   RxInt unreadChatMessageCount = 0.obs;
 
@@ -857,6 +915,8 @@ class Client {
     fromSwitch = json['from_switch'];
     inVoiceCall = json['in_voice_call'];
     incomingVoiceCall = json['incoming_voice_call'];
+    final ztJson = json['zt'];
+    if (ztJson is Map<String, dynamic>) zt = ZtIdentity.fromJson(ztJson);
   }
 
   Map<String, dynamic> toJson() {
@@ -882,6 +942,7 @@ class Client {
     data['from_switch'] = fromSwitch;
     data['in_voice_call'] = inVoiceCall;
     data['incoming_voice_call'] = incomingVoiceCall;
+    if (zt != null) data['zt'] = zt!.toJson();
     return data;
   }
 

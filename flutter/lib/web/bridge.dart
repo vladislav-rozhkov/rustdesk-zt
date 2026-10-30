@@ -1472,6 +1472,30 @@ class RustdeskImpl {
     throw UnimplementedError("cmLoginRes");
   }
 
+  bool mainZtEnabled({dynamic hint}) {
+    return false;
+  }
+
+  Future<String> mainZtStatus({dynamic hint}) {
+    return Future.value('');
+  }
+
+  Future<String> mainZtEnrollDevice({dynamic hint}) {
+    return Future.value('');
+  }
+
+  Future<String> mainZtCancelDeviceEnrollment({dynamic hint}) {
+    return Future.value('');
+  }
+
+  Future<String> mainZtEnrollOperator({dynamic hint}) {
+    return Future.value('');
+  }
+
+  Future<String> cmZtAccept({required int connId, dynamic hint}) {
+    return Future.value('');
+  }
+
   Future<void> cmCloseConnectionWindow({required int connId, dynamic hint}) {
     throw UnimplementedError("cmCloseConnectionWindow");
   }
