@@ -1,0 +1,18 @@
+[package]
+name = "m2a-check-mac"
+version = "0.0.0"
+edition = "2021"
+build = "build.rs"
+
+# Throwaway lab harness for the macOS Device key (CryptoKit Secure Enclave). It compiles the
+# product backend (src/platform/zt_keys/macos_se.rs and .swift) unchanged through #[path].
+# Commands: see src/main.rs. Run it as root (sudo): the backend refuses non-root key files.
+
+[dependencies]
+hbb_common = { path = "hbb_common" }
+anyhow = "1"
+sha2 = "0.10"
+zt = { path = "../../../libs/zt" }
+core-foundation = "0.9"
+
+[workspace]

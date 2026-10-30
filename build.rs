@@ -90,6 +90,78 @@ fn install_android_deps() {
     println!("cargo:rustc-link-lib=OpenSLES");
 }
 
+// CryptoKit is Swift-only, so the macOS Device key (src/platform/zt_keys/macos_se.rs) reaches it
+// through a small Swift static library. CryptoKit needs macOS 10.15.
+fn build_zt_se() {
+    use std::{env, path::PathBuf, process::Command};
+    let file = "src/platform/zt_keys/macos_se.swift";
+    println!("cargo:rerun-if-changed={}", file);
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        other => panic!("zero-trust: unsupported macOS architecture {:?}", other),
+    };
+    let wanted = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_default();
+    let mut parts = wanted.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    let deployment = if major > 10 || (major == 10 && minor >= 15) {
+        wanted.as_str()
+    } else {
+        "10.15"
+    };
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
+    let status = Command::new("swiftc")
+        .args([
+            "-emit-library",
+            "-static",
+            "-module-name",
+            "zt_se",
+            "-parse-as-library",
+            "-O",
+            "-target",
+            &format!("{}-apple-macos{}", arch, deployment),
+            file,
+            "-o",
+        ])
+        .arg(out_dir.join("libzt_se.a"))
+        .status();
+    match status {
+        Ok(s) if s.success() => {}
+        Ok(s) => panic!("zero-trust: swiftc failed on {} ({})", file, s),
+        Err(e) => panic!(
+            "zero-trust on macOS needs swiftc (install the Xcode command line tools): {}",
+            e
+        ),
+    }
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-lib=static=zt_se");
+    for framework in ["CryptoKit", "Security", "Foundation"] {
+        println!("cargo:rustc-link-lib=framework={}", framework);
+    }
+    let xcrun = |args: &[&str]| {
+        Command::new("xcrun")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    if let Some(sdk) = xcrun(&["--show-sdk-path"]) {
+        println!("cargo:rustc-link-search=native={}/usr/lib/swift", sdk);
+    }
+    if let Some(swiftc) = xcrun(&["--find", "swiftc"]) {
+        if let Some(bin) = std::path::Path::new(&swiftc).parent() {
+            println!(
+                "cargo:rustc-link-search=native={}",
+                bin.join("../lib/swift/macosx").display()
+            );
+        }
+    }
+    println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+}
+
 fn main() {
     hbb_common::gen_version();
     install_android_deps();
@@ -102,6 +174,9 @@ fn main() {
         #[cfg(target_os = "macos")]
         build_mac();
         println!("cargo:rustc-link-lib=framework=ApplicationServices");
+        if std::env::var_os("CARGO_FEATURE_ZERO_TRUST").is_some() {
+            build_zt_se();
+        }
     }
     if target_os == "android" {
         build_android_ifaddrs();

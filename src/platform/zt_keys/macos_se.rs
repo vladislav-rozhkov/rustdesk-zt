@@ -3,12 +3,8 @@
 //! Operator: a permanent Secure Enclave key with user-presence access control, through
 //! Security.framework (the prompt is Touch ID or the device passcode).
 //!
-//! Device: not implemented. docs/adr/0004 wants a CryptoKit `SecureEnclave` key whose wrapped
-//! blob RustDesk stores itself, so a root daemon can use it without a keychain group.
-//! Security.framework cannot do that: a Secure Enclave `SecKey` has no exportable blob, and a
-//! permanent one needs the data protection keychain, which Apple does not support for
-//! daemons. CryptoKit is Swift-only, and this repository compiles no Swift, so the Device
-//! backend waits for a decision on adding a Swift shim.
+//! Device: a CryptoKit `SecureEnclave` key (macos_se.swift, docs/adr/0004). The root daemon
+//! stores the opaque `dataRepresentation` blob itself, so no keychain group is involved.
 
 use super::encoding::p256_spki;
 use crate::zero_trust::keys::{KeyAlg, KeyRole, ZtKey};
@@ -22,7 +18,7 @@ use core_foundation::{
     string::CFStringRef,
 };
 use hbb_common::{anyhow::anyhow, bail, log, ResultType};
-use std::{ffi::c_void, ptr};
+use std::{ffi::c_void, io::Write, os::unix::fs::MetadataExt, path::PathBuf, ptr};
 
 type SecKeyRef = *mut c_void;
 
@@ -30,8 +26,36 @@ const TAG: &[u8] = b"com.rustdesk.zt.operator";
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 const ACCESS_CONTROL_USER_PRESENCE: usize = 1 << 0;
 const ACCESS_CONTROL_PRIVATE_KEY_USAGE: usize = 1 << 30;
-const NO_DEVICE_BACKEND: &str =
-    "the macOS Device key needs a CryptoKit Secure Enclave backend, which is not built yet";
+const DEVICE_BLOB: &str = "device-se.key";
+const NO_SECURE_ENCLAVE: &str =
+    "This Mac has no Secure Enclave; zero trust enrollment requires one";
+const BLOB_CAPACITY: usize = 4096;
+const POINT_LEN: usize = 65;
+const SIGNATURE_CAPACITY: usize = 80;
+
+extern "C" {
+    fn zt_se_available() -> i32;
+    fn zt_se_create(
+        out_blob: *mut u8,
+        out_blob_len: *mut usize,
+        out_pub: *mut u8,
+        out_pub_len: *mut usize,
+    ) -> i32;
+    fn zt_se_public(
+        blob: *const u8,
+        blob_len: usize,
+        out_pub: *mut u8,
+        out_pub_len: *mut usize,
+    ) -> i32;
+    fn zt_se_sign(
+        blob: *const u8,
+        blob_len: usize,
+        msg: *const u8,
+        msg_len: usize,
+        out_sig: *mut u8,
+        out_sig_len: *mut usize,
+    ) -> i32;
+}
 
 #[link(name = "Security", kind = "framework")]
 extern "C" {
@@ -134,7 +158,7 @@ fn wrap(key: SecKeyRef) -> ResultType<Box<dyn ZtKey>> {
 
 pub fn open(role: KeyRole) -> ResultType<Option<Box<dyn ZtKey>>> {
     if role == KeyRole::Device {
-        bail!(NO_DEVICE_BACKEND);
+        return open_device();
     }
     let query = dictionary(&[
         (
@@ -173,7 +197,7 @@ pub fn open(role: KeyRole) -> ResultType<Option<Box<dyn ZtKey>>> {
 
 pub fn create(role: KeyRole) -> ResultType<Box<dyn ZtKey>> {
     if role == KeyRole::Device {
-        bail!(NO_DEVICE_BACKEND);
+        return create_device();
     }
     let mut error = ptr::null_mut();
     let access = unsafe {
@@ -268,5 +292,150 @@ impl ZtKey for SecureEnclaveKey {
         }
         let signature = unsafe { CFData::wrap_under_create_rule(signature) };
         Ok(signature.bytes().to_vec())
+    }
+}
+
+struct DeviceKey {
+    blob: Vec<u8>,
+    spki: Vec<u8>,
+}
+
+fn blob_path() -> PathBuf {
+    hbb_common::config::Config::path("zt").join(DEVICE_BLOB)
+}
+
+fn device_key(blob: Vec<u8>) -> ResultType<DeviceKey> {
+    let mut point = [0u8; POINT_LEN];
+    let mut len = point.len();
+    let rc = unsafe { zt_se_public(blob.as_ptr(), blob.len(), point.as_mut_ptr(), &mut len) };
+    if rc != 0 {
+        bail!("the Device key blob is unusable (code {rc})");
+    }
+    let spki = p256_spki(&point[..len])?;
+    Ok(DeviceKey { blob, spki })
+}
+
+fn read_blob(path: &std::path::Path) -> ResultType<Option<Vec<u8>>> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    // Checked on the open descriptor, so the file cannot change between check and read.
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o177 != 0 {
+        bail!(
+            "refusing the Device key file {}: it must be a regular file owned by root with mode 0600",
+            path.display()
+        );
+    }
+    let mut blob = Vec::new();
+    (&file)
+        .take(BLOB_CAPACITY as u64 + 1)
+        .read_to_end(&mut blob)?;
+    if blob.is_empty() || blob.len() > BLOB_CAPACITY {
+        bail!("the Device key file {} has an invalid size", path.display());
+    }
+    Ok(Some(blob))
+}
+
+fn open_device() -> ResultType<Option<Box<dyn ZtKey>>> {
+    match read_blob(&blob_path())? {
+        Some(blob) => Ok(Some(Box::new(device_key(blob)?))),
+        None => Ok(None),
+    }
+}
+
+fn create_device() -> ResultType<Box<dyn ZtKey>> {
+    if unsafe { zt_se_available() } != 1 {
+        bail!(NO_SECURE_ENCLAVE);
+    }
+    let path = blob_path();
+    if path.symlink_metadata().is_ok() {
+        bail!("a Device key already exists at {}", path.display());
+    }
+    let dir = path.parent().ok_or_else(|| anyhow!("no key directory"))?;
+    std::fs::create_dir_all(dir)?;
+
+    let mut blob = vec![0u8; BLOB_CAPACITY];
+    let mut blob_len = blob.len();
+    let mut point = [0u8; POINT_LEN];
+    let mut point_len = point.len();
+    let rc = unsafe {
+        zt_se_create(
+            blob.as_mut_ptr(),
+            &mut blob_len,
+            point.as_mut_ptr(),
+            &mut point_len,
+        )
+    };
+    match rc {
+        0 => {}
+        -3 => bail!(NO_SECURE_ENCLAVE),
+        rc => bail!("creating the Device key failed (code {rc})"),
+    }
+    blob.truncate(blob_len);
+    let spki = p256_spki(&point[..point_len])?;
+
+    // A private temporary file hard-linked into place: link fails if the target exists, so
+    // a concurrent create can never overwrite a blob.
+    let tmp = dir.join(format!("{DEVICE_BLOB}.{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let result = (|| -> ResultType<()> {
+        let mut file = options.open(&tmp)?;
+        file.write_all(&blob)?;
+        file.sync_all()?;
+        std::fs::hard_link(&tmp, &path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                anyhow!("a Device key already exists at {}", path.display())
+            } else {
+                e.into()
+            }
+        })
+    })();
+    let _ = std::fs::remove_file(&tmp);
+    result?;
+    // A non-root creator leaves a file open() refuses; do not leave it behind.
+    if let Err(e) = read_blob(&path) {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
+    log::info!("created Secure Enclave Device key");
+    Ok(Box::new(DeviceKey { blob, spki }))
+}
+
+impl ZtKey for DeviceKey {
+    fn role(&self) -> KeyRole {
+        KeyRole::Device
+    }
+
+    fn alg(&self) -> KeyAlg {
+        KeyAlg::EcdsaP256Sha256
+    }
+
+    fn spki(&self) -> &[u8] {
+        &self.spki
+    }
+
+    fn sign(&self, message: &[u8]) -> ResultType<Vec<u8>> {
+        let mut signature = [0u8; SIGNATURE_CAPACITY];
+        let mut len = signature.len();
+        let rc = unsafe {
+            zt_se_sign(
+                self.blob.as_ptr(),
+                self.blob.len(),
+                message.as_ptr(),
+                message.len(),
+                signature.as_mut_ptr(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            bail!("signing with the Device key failed (code {rc})");
+        }
+        Ok(signature[..len].to_vec())
     }
 }
