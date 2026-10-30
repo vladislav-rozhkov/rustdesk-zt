@@ -91,9 +91,16 @@ async fn start_local() -> ResultType<DeviceStatus> {
         }
     };
     if let Some(cancel) = cancel {
-        tokio::spawn(async move {
+        // Its own thread and runtime: in a GUI that holds the key, the caller's runtime belongs
+        // to a bridge call and ends with it, and the approval wait lasts much longer.
+        std::thread::spawn(move || {
             let _finish = Finish;
-            match enroll::enroll_device(cancel).await {
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(Into::into)
+                .and_then(|rt| rt.block_on(enroll::enroll_device(cancel)));
+            match result {
                 Ok(_) => log::info!("Device enrollment finished"),
                 Err(e) => {
                     log::warn!("Device enrollment failed: {e:#}");

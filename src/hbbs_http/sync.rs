@@ -1,3 +1,6 @@
+// Under zero trust only `signal_receiver` is used; the sync thread never starts.
+#![cfg_attr(feature = "zero-trust", allow(dead_code))]
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -38,6 +41,9 @@ pub fn signal_receiver() -> broadcast::Receiver<Vec<i32>> {
 #[cfg(not(any(target_os = "ios")))]
 fn start_hbbs_sync() -> broadcast::Sender<Vec<i32>> {
     let (tx, _rx) = broadcast::channel::<Vec<i32>>(16);
+    // Zero trust: sysinfo and heartbeat would go to the API server over plain HTTP, outside the
+    // mTLS transport of ADR-0008.
+    #[cfg(not(feature = "zero-trust"))]
     std::thread::spawn(move || start_hbbs_sync_async());
     return tx;
 }
