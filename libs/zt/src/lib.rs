@@ -6,6 +6,8 @@ use std::time::Duration;
 pub mod cert;
 pub mod cooldown;
 pub mod policy;
+#[cfg(feature = "tls")]
+pub mod tls;
 pub mod transcript;
 mod verdict;
 

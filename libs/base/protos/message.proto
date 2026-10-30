@@ -86,6 +86,11 @@ message LoginRequest {
   string avatar = 17;
   bytes trusted_device_v2_token = 18;
   bool trusted_device_v2_supported = 19;
+  // Zero Trust (ADR-0002): DER chains, leaf first, and signatures over the session transcript.
+  repeated bytes zt_device_chain = 20;
+  bytes zt_device_signature = 21;
+  repeated bytes zt_operator_chain = 22;
+  bytes zt_operator_signature = 23;
 }
 
 message Terminal {
@@ -333,6 +338,10 @@ message CursorPosition {
 message Hash {
   string salt = 1;
   string challenge = 2;
+  // Zero Trust (ADR-0002): the Assistee's nonce and its Device proof over the transcript.
+  bytes zt_nonce = 3;
+  repeated bytes zt_device_chain = 4;
+  bytes zt_device_signature = 5;
 }
 
 enum ClipboardFormat {

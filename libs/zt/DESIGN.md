@@ -96,6 +96,24 @@ The other operations:
 - **`restore(active, pending, now_mono)`:** after a restart, the pending timer starts again from `now_mono`.
 - **`authorize(&mut self, req, now_unix, now_mono)`:** ticks first, then runs `policy::authorize` on `active`. While a bundle is pending, the session must also be allowed by the pending bundle, and the effective groups are intersected. The Policy API sends full state, so a restriction made during a countdown arrives inside the pending bundle. This rule applies that restriction immediately, while the widening still waits. It adds `Warning::AccessChangePending` while a bundle is pending.
 
+## `tls` (feature `tls`, rustls 0.23 with ring)
+TLS 1.3 only, and no session resumption tickets with client auth.
+
+| Function | Role |
+|---|---|
+| `client_config(chain, signer, root_fp)` | Client with a Device certificate |
+| `client_config_anonymous(root_fp)` | Client without a certificate, for Device registration |
+| `server_config(chain, key_pkcs8, anchors, require_device)` | Server, requiring or allowing a Device certificate |
+| `peer_device(certs, anchors, now)` | Server, after the handshake: which Device the peer is |
+
+**Server certificate check (the two client configs).** The server's presented chain must end in a certificate whose SHA-256(DER) equals `root_fp`. The remaining checks go through rustls' webpki verifier, using that root as the only trust anchor: chain, validity, serverAuth EKU and the name or IP SAN.
+
+**Client signing.** In `client_config`, the client signs with `RemoteSigner`, wrapped as a rustls `SigningKey`. It offers only the scheme of `signer.alg()`: `ECDSA_NISTP256_SHA256` or `RSA_PKCS1_SHA256`. Rustls asks for PKCS#1 v1.5 under TLS 1.3 only in client CertificateVerify for legacy keys, and TLS 1.3 forbids PKCS#1 there. So an RSA (Passport) key can't do TLS 1.3 client auth. Device keys are P-256, so this doesn't arise.
+
+**Client certificate check (`server_config`).** A custom `ClientCertVerifier` runs `cert::verify_chain(.., Kind::Device, anchors, now)` and also requires `dates_ok`, because the server clock is trusted. Handshake signatures are checked with the webpki-supported schemes.
+
+**`peer_device`.** It returns the verified Device from `peer_certificates()`.
+
 ## `verdict`
 - **`Verdict`** holds `decision`, `identity` and `warnings`.
   - `decision` is `Allow(Access)` or `Deny(DenyReason)`.

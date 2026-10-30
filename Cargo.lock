@@ -7188,6 +7188,7 @@ dependencies = [
  "xkbcommon-dl",
  "xxhash-rust",
  "zstd",
+ "zt",
 ]
 
 [[package]]
@@ -10981,6 +10982,7 @@ dependencies = [
  "hex",
  "rcgen",
  "ring",
+ "rustls",
  "serde 1.0.228",
  "serde_json 1.0.118",
  "x509-parser",
