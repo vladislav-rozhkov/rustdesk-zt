@@ -76,6 +76,8 @@ use crate::virtual_display_manager;
 pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
 
 mod trusted_devices;
+#[cfg(feature = "zero-trust")]
+mod zero_trust;
 
 const FAILURE_IDX_ID_WHITELIST: usize = 2;
 // How long a rejection counts, so also how long a blocked address stays blocked. Longer
@@ -377,6 +379,8 @@ pub struct Connection {
     require_2fa: Option<totp_rs::TOTP>,
     awaiting_2fa: bool,
     trusted_device: Option<crate::trusted_devices::host::Attempt>,
+    #[cfg(feature = "zero-trust")]
+    zt: Option<zero_trust::Session>,
     keyboard: bool,
     clipboard: bool,
     audio: bool,
@@ -573,6 +577,8 @@ impl Connection {
             require_2fa: crate::auth_2fa::get_2fa(None),
             awaiting_2fa: false,
             trusted_device: None,
+            #[cfg(feature = "zero-trust")]
+            zt: None,
             // Defer display enumeration until login succeeds. Monitor login replaces this
             // with the primary index returned with the refreshed display snapshot.
             display_idx: 0,
@@ -1520,6 +1526,10 @@ impl Connection {
             }
         }
         self.ip = addr.ip().to_string();
+        #[cfg(feature = "zero-trust")]
+        if !self.zt_prove_device().await {
+            return false;
+        }
         let mut msg_out = Message::new();
         msg_out.set_hash(self.hash.clone());
         self.send(msg_out).await;
@@ -1856,6 +1866,10 @@ impl Connection {
     async fn send_logon_response_and_keep_alive(&mut self) -> bool {
         if self.authorized {
             return true;
+        }
+        #[cfg(feature = "zero-trust")]
+        if !self.zt_may_authorize().await {
+            return false;
         }
         if self.require_2fa.is_some() && !self.is_recent_session(true) && !self.from_switch {
             self.require_2fa.as_ref().map(|totp| {
@@ -3020,6 +3034,10 @@ impl Connection {
                 self.try_start_cm_ipc();
             }
 
+            #[cfg(feature = "zero-trust")]
+            if let Some(keep_alive) = self.zt_login().await {
+                return keep_alive;
+            }
             // https://github.com/rustdesk/rustdesk-server-pro/discussions/646
             // `is_logon` is used to check login with `OPTION_ALLOW_LOGON_SCREEN_PASSWORD` == "Y".
             // `is_logon_ui()` is a fallback for logon UI detection on Windows.

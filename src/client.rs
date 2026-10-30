@@ -1692,6 +1692,10 @@ impl Client {
                 // under our root), so no fingerprint binding is possible. Fall through like TCP's
                 // non-secure path with is_secured() false: bailing would only move the session to
                 // a relay that fails the same check and then runs in plaintext.
+                #[cfg(feature = "zero-trust")]
+                if !conn.is_secured() {
+                    bail!(crate::zero_trust::MSG_UNENCRYPTED);
+                }
                 // send an empty message out in case server is setting up secure and waiting for first message
                 conn.send(&Message::new()).await?;
                 return Ok(option_pk);
@@ -1745,6 +1749,16 @@ impl Client {
                                         picked,
                                     },
                                 )?;
+                                #[cfg(feature = "zero-trust")]
+                                crate::zero_trust::kx::record(
+                                    conn.local_addr(),
+                                    &hbb_common::tcp::KxTranscript {
+                                        initiator_pk: &asymmetric_value,
+                                        responder_pk: &their_pk_b,
+                                        advertised: kx_version,
+                                        picked,
+                                    },
+                                );
                             } else {
                                 if is_webrtc {
                                     bail!("WebRTC handshake id mismatch (possible MITM)");
@@ -1780,6 +1794,10 @@ impl Client {
             None => {
                 bail!("Reset by the peer");
             }
+        }
+        #[cfg(feature = "zero-trust")]
+        if !conn.is_secured() {
+            bail!(crate::zero_trust::MSG_UNENCRYPTED);
         }
         Ok(option_pk)
     }
@@ -3766,7 +3784,7 @@ impl LoginConfigHandler {
     }
 
     /// Create a [`Message`] for login.
-    fn create_login_msg(
+    pub(crate) fn create_login_msg(
         &self,
         os_username: String,
         os_password: String,
@@ -4641,6 +4659,12 @@ pub async fn handle_hash(
     peer: &mut Stream,
 ) -> bool {
     lc.write().unwrap().hash = hash.clone();
+    #[cfg(feature = "zero-trust")]
+    if let Some(keep_alive) =
+        crate::zero_trust::client::handle_hash(lc.clone(), &hash, interface, peer).await
+    {
+        return keep_alive;
+    }
     // Take care of password application order
 
     // switch_uuid
