@@ -240,7 +240,7 @@ fn validity(der: &[u8]) -> ResultType<(i64, i64)> {
 
 // ---------------------------------------------------------------- files
 
-fn write_atomic(path: &Path, data: &[u8]) -> ResultType<()> {
+pub(super) fn write_atomic(path: &Path, data: &[u8]) -> ResultType<()> {
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
     fs::write(&tmp, data)?;
     if let Err(e) = fs::rename(&tmp, path) {
@@ -334,7 +334,7 @@ fn anonymous_client() -> ResultType<reqwest::Client> {
     policy_client(tls::client_config_anonymous(anchors::ROOT_FINGERPRINT)?)
 }
 
-fn mtls_client(chain: Vec<Vec<u8>>, key: Arc<dyn ZtKey>) -> ResultType<reqwest::Client> {
+pub(super) fn mtls_client(chain: Vec<Vec<u8>>, key: Arc<dyn ZtKey>) -> ResultType<reqwest::Client> {
     policy_client(tls::client_config(
         chain,
         Arc::new(KeySigner(key)),

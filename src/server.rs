@@ -730,6 +730,10 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         scrap::hwcodec::start_check_process();
         #[cfg(feature = "zero-trust")]
         hbb_common::tokio::spawn(crate::zero_trust::enroll::renew_device_loop());
+        #[cfg(feature = "zero-trust")]
+        if !crate::zero_trust::anchors::CLIENT_ONLY {
+            hbb_common::tokio::spawn(crate::zero_trust::sync::run());
+        }
         crate::RendezvousMediator::start_all().await;
     } else {
         match crate::ipc::connect(1000, "").await {

@@ -9,6 +9,7 @@ pub mod keys;
 pub mod kx;
 pub mod material;
 pub mod policy_store;
+pub mod sync;
 
 pub const MSG_UNENCRYPTED: &str = "Zero trust requires an encrypted connection";
 pub const MSG_NOT_ENROLLED: &str = "This device is not enrolled for zero trust";
