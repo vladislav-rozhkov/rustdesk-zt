@@ -661,12 +661,11 @@ async fn issue_device_certificate(
     let csr = {
         let key = key.clone();
         let id = id.clone();
+        // step-ca requires the CSR CN to equal the token subject, which the Policy API sets
+        // to the URN.
         blocking(move || {
-            build_csr(
-                key,
-                &id,
-                Some(&format!("{}{id}", zt::cert::ID_URI_PREFIX)),
-            )
+            let urn = format!("{}{id}", zt::cert::ID_URI_PREFIX);
+            build_csr(key, &urn, Some(&urn))
         })
         .await?
     };

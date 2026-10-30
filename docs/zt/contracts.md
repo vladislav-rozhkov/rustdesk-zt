@@ -76,7 +76,7 @@ The server verifies each signature against the `spki` it stored.
 
 - **Fingerprint:** `fp` is `zt::fingerprint_hex(spki_fingerprint(spki))`.
 - **Approval code:** the first 20 hex digits of `fp` in groups of 4, e.g. `3f2a-91c0-77de-0b14-5e6a`. The Peer shows this code, and Helpdesk compares it before approving.
-- **Token:** a JWK one-time token for provisioner `devices` (or `devices-lab` for lab Devices), with subject and SAN `urn:rustdesk-zt:id:<id>`, valid 5 min.
+- **Token:** a JWK one-time token for provisioner `devices` (or `devices-lab` for lab Devices), with subject and SAN `urn:rustdesk-zt:id:<id>`, valid 5 min. step-ca requires the CSR's CN to equal the token subject, so the client's CSR uses the same URN as CN and as its one URI SAN.
   - **Renewal** uses the same challenge and token path before the 24h expiry, so `step` never needs the key.
   - The server refuses a token when the Device is not approved, is on the Denylist, or the RustDesk ID differs from the one registered.
 - **Operator certificate upload:** the server verifies the chain with `zt::cert::verify_chain(.., Kind::Operator, ..)`. The snapshot is `{device: caller fp, user, groups}`.
