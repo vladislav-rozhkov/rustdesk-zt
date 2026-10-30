@@ -80,6 +80,30 @@ To restart, use `docker compose --profile lab restart`. `start.sh` holds step-ca
 - Checks: `python3 scripts/helpdesk.py alice "$ALICE_PASSWORD"` logs in headlessly (bob gets 403), and `scripts/lab-device-demo.sh` runs register, approve, token and `step ca sign` end to end.
 - A CSR for `step ca sign --token` needs CN and SAN both equal to `urn:rustdesk-zt:id:<id>` (step-ca checks the CSR against the token subject and SANs).
 
+
+### hbbs and hbbr (M5, `zt/server/hbbs/`, Compose services `hbbs` and `hbbr`, default profile)
+
+- One image `zt-hbbs:local`, built from the server fork (`rustdesk-server-zt`, features `zero-trust`) with `libs/zt` as a named build context. Both containers run as uid 1000.
+- Published ports: 21115/tcp and 21116/tcp (hbbs, mTLS), 21117/tcp (hbbr, mTLS). No UDP, no 21118/21119. hbbr's ticket listener 21130/tcp is `expose`d only (compose network), hbbs pushes tickets to `hbbr:21130`.
+- Broker URL: `https://policy-api:21121` (internal listener, `services` certificate with SAN `policy-api`). `ZT_BROKER_CA_FILE=/step/certs/root_ca.crt` makes hbbs's reqwest trust that root and nothing else (`tls_built_in_root_certs(false)`); verification stays on.
+- Server certificates: `hbbs/entrypoint.sh` runs `step ca certificate` against the `services` provisioner (password from the `jwk_password` secret), SANs `${ZT_HOST}` plus the service name, converts the EC key with `step crypto key format --pem --pkcs8` (the server code reads PKCS#8 only, so no server change), writes `leaf, intermediate, root` to `/tls/server.crt`, and repeats every 12 h; the server reloads the files each minute. It first checks that `/step/certs/root_ca.crt` has the fingerprint in `ZT_ROOT_FINGERPRINT`.
+- Ticket key: hbbs creates `/ticket/ticket_key.p8` (+ `.pub`) on first start in volume `zt-ticket`; hbbr mounts it read-only and reads the `.pub`. hbbs state is in volume `hbbs-data`.
+- Env in `.env` (not secrets): `ZT_SERVER_DIR` (server fork checkout, `../../rustdesk-server-zt` on the lab server), `ZT_ROOT_FINGERPRINT`, `ZT_POLICY_PUBLIC_KEY`, `ZT_ACCEPT_LAB` (`Y` in the lab). Docker secrets used: `broker_token`, `jwk_password`. `ZT_ROOT_FINGERPRINT` changes whenever the CA is rebuilt.
+- Sync and rebuild (LF endings are required; the fork needs its tracked `db_v2.sqlite3` for sqlx's compile-time checks, and `libs/zt` at `~/zt/libs/zt`):
+  ```
+  tar -C libs -cf - zt | ssh rustdesk-server 'tar -C ~/zt/libs -xmf -'
+  tar -C ../rustdesk-server-zt --exclude=./target --exclude=./.git --exclude=./.env --exclude='*.sqlite3' --exclude=./libs/hbb_common/target -cf - . | ssh rustdesk-server 'mkdir -p ~/rustdesk-server-zt && tar -C ~/rustdesk-server-zt -xmf -'
+  scp ../rustdesk-server-zt/db_v2.sqlite3 rustdesk-server:rustdesk-server-zt/
+  ssh rustdesk-server 'cd ~/rustdesk-server-zt && find . -type f \( -name "*.rs" -o -name "*.toml" -o -name Cargo.lock \) -exec sed -i "s/\r$//" {} +'
+  ssh rustdesk-server 'cd ~/zt/server && BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose --profile lab up -d --build'
+  ```
+  (also strip CR from `*.sh`, `*.yaml`, `Dockerfile` under `~/zt/server` and `*.rs`, `*.toml` under `~/zt/libs/zt`.) A Rust rebuild takes about 6 min; there is no cargo cache between builds.
+
+- Checks from outside (2026-10-30, from 192.168.0.215 with OpenSSL 3.5; `s_client -cert` sends only the leaf, so the Device chain goes in with `-cert_chain`):
+  - `openssl s_client -connect 192.168.0.214:21116 -tls1_3 -CAfile root.crt` without a client certificate: handshake completes, then `tlsv13 alert certificate required` (116).
+  - Same with `-cert chain.crt -cert_chain rest.crt -key key.pem` (Device cert from `lab-device-demo.sh`): `Verification: OK`, chain `CN=192.168.0.214` / Intermediate / Root, root sha256 `6B:78:B8:4B:...:FD:82:C1:FB`, TLSv1.3.
+  - `-tls1_2`: `alert protocol version` (70). TCP 21118, 21119, 21130, 21121 closed; UDP 21116 gets no reply and the host has no UDP socket on it.
+  - A `RegisterPeer` over that TLS connection with the certificate's own ID gets `RegisterPeerResponse`; with another ID the connection is closed and hbbs logs `refused registration of "111111111" by device ... (certificate id 993370058)`.
 ### Windows build host (192.168.0.215, 2026-10-30)
 - VS 2022 Build Tools 17.14 (MSVC 14.44.35207, Windows SDK 10.0.26100.0). LLVM 15.0.6 in `C:\Program Files\LLVM`. vcpkg in `C:\vcpkg` at commit 9e593bb18e, with dependencies installed by `vcpkg install --triplet x64-windows-static --x-install-root=C:/vcpkg/installed` (`VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static`). Python 3.12.10, CMake 4.4.4, step 0.31.0, Flutter 3.24.5 in `C:\flutter`. Docker is not installed (not needed).
 - User env: `VCPKG_ROOT=C:\vcpkg`, `LIBCLANG_PATH=C:\Program Files\LLVM\bin`. PATH includes LLVM, Python and `C:\flutter\bin`.

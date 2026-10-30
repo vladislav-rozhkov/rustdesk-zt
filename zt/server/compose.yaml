@@ -1,5 +1,5 @@
 # Lab identity stack: Authentik (OIDC) + step-ca. Run: docker compose --profile lab up -d
-# policy-api is in the default profile (21120, internal 21121); hbbs / hbbr join it later; ports 21114-21119 are reserved for them.
+# policy-api, hbbs and hbbr are in the default profile (policy-api 21120, internal 21121; hbbs 21115/21116; hbbr 21117; internal tickets 21130).
 name: zt
 
 x-authentik: &authentik
@@ -154,6 +154,78 @@ services:
       - policy-data:/data
       - step:/step:ro
 
+
+  # hbbs / hbbr (M5), built from the server fork (ZT_SERVER_DIR, default ../../../rustdesk-server-zt).
+  # Published: 21115, 21116 (hbbs) and 21117 (hbbr). The ticket channel hbbr:21130 stays on the network.
+  hbbs:
+    build: &zt-server-build
+      context: ./hbbs
+      additional_contexts:
+        ztlib: ${ZT_LIB_DIR:-../../libs/zt}
+        server: ${ZT_SERVER_DIR:-../../../rustdesk-server-zt}
+    image: zt-hbbs:local
+    restart: unless-stopped
+    command: ["hbbs", "-r", "${ZT_HOST}:21117"]
+    environment:
+      ZT_CA_URL: https://${ZT_HOST}:${STEP_CA_PORT:-9100}
+      ZT_ROOT_CERT: /step/certs/root_ca.crt
+      ZT_ROOT_FINGERPRINT: ${ZT_ROOT_FINGERPRINT:?set the step-ca root fingerprint in .env}
+      ZT_CERT_SANS: "${ZT_HOST} hbbs"
+      ZT_CERT_FILE: /tls/server.crt
+      ZT_KEY_FILE: /tls/server.key
+      ZT_ACCEPT_LAB: ${ZT_ACCEPT_LAB:-N}
+      ZT_POLICY_PUBLIC_KEY: ${ZT_POLICY_PUBLIC_KEY:?set the Policy API public key in .env}
+      ZT_BROKER_URL: https://policy-api:21121
+      ZT_BROKER_CA_FILE: /step/certs/root_ca.crt
+      ZT_BROKER_TOKEN_FILE: /run/secrets/broker_token
+      ZT_HBBR_TICKET_ADDR: hbbr:21130
+      ZT_TICKET_KEY_FILE: /ticket/ticket_key.p8
+      DB_URL: /data/db_v2.sqlite3
+      RUST_LOG: info
+    ports:
+      - "0.0.0.0:21115:21115"
+      - "0.0.0.0:21116:21116"
+    secrets: [broker_token, jwk_password]
+    depends_on:
+      policy-api:
+        condition: service_started
+      step-ca:
+        condition: service_healthy
+        required: false
+    volumes:
+      - hbbs-data:/data
+      - zt-ticket:/ticket
+      - step:/step:ro
+
+  hbbr:
+    build: *zt-server-build
+    image: zt-hbbs:local
+    restart: unless-stopped
+    command: ["hbbr"]
+    environment:
+      ZT_CA_URL: https://${ZT_HOST}:${STEP_CA_PORT:-9100}
+      ZT_ROOT_CERT: /step/certs/root_ca.crt
+      ZT_ROOT_FINGERPRINT: ${ZT_ROOT_FINGERPRINT:?set the step-ca root fingerprint in .env}
+      ZT_CERT_SANS: "${ZT_HOST} hbbr"
+      ZT_CERT_FILE: /tls/server.crt
+      ZT_KEY_FILE: /tls/server.key
+      ZT_ACCEPT_LAB: ${ZT_ACCEPT_LAB:-N}
+      ZT_TICKET_LISTEN: 0.0.0.0:21130
+      ZT_TICKET_PUBLIC_KEY_FILE: /ticket/ticket_key.p8.pub
+      RUST_LOG: info
+    ports:
+      - "0.0.0.0:21117:21117"
+    expose:
+      - "21130"
+    secrets: [jwk_password]
+    depends_on:
+      step-ca:
+        condition: service_healthy
+        required: false
+    volumes:
+      - zt-ticket:/ticket:ro
+      - step:/step:ro
+
 secrets:
   ca_password:
     file: ./secrets/ca_password
@@ -168,6 +240,8 @@ secrets:
 
 volumes:
   policy-data:
+  hbbs-data:
+  zt-ticket:
   authentik-db:
   authentik-data:
   step:
