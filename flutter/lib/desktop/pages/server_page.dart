@@ -362,6 +362,7 @@ class ConnectionManagerState extends State<ConnectionManager>
 }
 
 Widget buildConnectionCard(Client client) {
+  if (client.zt != null) return _buildZtConnectionCard(client);
   return Consumer<ServerModel>(
     builder: (context, value, child) => Column(
       mainAxisAlignment: MainAxisAlignment.start,
@@ -369,7 +370,6 @@ Widget buildConnectionCard(Client client) {
       key: ValueKey(client.id),
       children: [
         _CmHeader(client: client),
-        if (client.zt != null) buildZtIdentity(context, client),
         client.type_() == ClientType.file ||
                 client.type_() == ClientType.portForward ||
                 client.type_() == ClientType.terminal ||
@@ -382,6 +382,27 @@ Widget buildConnectionCard(Client client) {
             child: _CmControlPanel(client: client),
           ),
         )
+      ],
+    ).paddingSymmetric(vertical: 4.0, horizontal: 8.0),
+  );
+}
+
+/// The fixed-size CM window can't fit the Verified identity as well, so it is the one flexible
+/// child: it takes what the header, permissions and buttons leave and scrolls.
+Widget _buildZtConnectionCard(Client client) {
+  return Consumer<ServerModel>(
+    builder: (context, value, child) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      key: ValueKey(client.id),
+      children: [
+        _CmHeader(client: client),
+        Flexible(child: buildZtIdentity(context, client)),
+        if (!(client.type_() == ClientType.file ||
+            client.type_() == ClientType.portForward ||
+            client.type_() == ClientType.terminal ||
+            client.disconnected))
+          _PrivilegeBoard(client: client),
+        _CmControlPanel(client: client),
       ],
     ).paddingSymmetric(vertical: 4.0, horizontal: 8.0),
   );

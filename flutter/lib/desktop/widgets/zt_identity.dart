@@ -27,10 +27,39 @@ String ztAcceptText(Client client) {
 Widget buildZtIdentity(BuildContext context, Client client) {
   final zt = client.zt;
   if (zt == null) return const SizedBox.shrink();
-  return ConstrainedBox(
-    constraints: const BoxConstraints(maxHeight: 220),
-    child: SingleChildScrollView(child: _ZtIdentityPanel(zt: zt, client: client)),
-  );
+  return _ZtIdentityScroll(zt: zt, client: client);
+}
+
+/// Scrolls inside whatever height the CM card leaves it.
+class _ZtIdentityScroll extends StatefulWidget {
+  final ZtIdentity zt;
+  final Client client;
+
+  const _ZtIdentityScroll({required this.zt, required this.client});
+
+  @override
+  State<_ZtIdentityScroll> createState() => _ZtIdentityScrollState();
+}
+
+class _ZtIdentityScrollState extends State<_ZtIdentityScroll> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scrollbar(
+      controller: _controller,
+      thumbVisibility: true,
+      child: SingleChildScrollView(
+          controller: _controller,
+          child: _ZtIdentityPanel(zt: widget.zt, client: widget.client)),
+    );
+  }
 }
 
 class _ZtIdentityPanel extends StatelessWidget {
