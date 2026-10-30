@@ -8,7 +8,7 @@ mod macos_se;
 mod soft;
 #[cfg(windows)]
 #[cfg_attr(feature = "zt-lab", allow(dead_code))]
-mod windows_passport;
+pub(crate) mod windows_passport;
 #[cfg(windows)]
 #[cfg_attr(feature = "zt-lab", allow(dead_code))]
 mod windows_pcp;

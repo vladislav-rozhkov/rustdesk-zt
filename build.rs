@@ -95,7 +95,9 @@ fn install_android_deps() {
 fn build_zt_se() {
     use std::{env, path::PathBuf, process::Command};
     let file = "src/platform/zt_keys/macos_se.swift";
+    let consent = "src/platform/zt_consent.swift";
     println!("cargo:rerun-if-changed={}", file);
+    println!("cargo:rerun-if-changed={}", consent);
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
@@ -122,6 +124,7 @@ fn build_zt_se() {
             "-target",
             &format!("{}-apple-macos{}", arch, deployment),
             file,
+            consent,
             "-o",
         ])
         .arg(out_dir.join("libzt_se.a"))
@@ -136,7 +139,7 @@ fn build_zt_se() {
     }
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=zt_se");
-    for framework in ["CryptoKit", "Security", "Foundation"] {
+    for framework in ["CryptoKit", "Security", "Foundation", "LocalAuthentication"] {
         println!("cargo:rustc-link-lib=framework={}", framework);
     }
     let xcrun = |args: &[&str]| {
