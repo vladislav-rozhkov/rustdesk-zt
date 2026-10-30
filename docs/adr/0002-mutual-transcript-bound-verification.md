@@ -16,6 +16,8 @@ The proofs travel as follows:
 
 Both sides refuse to fall back to an unencrypted connection, because without the key exchange there is nothing to bind the signatures to.
 
+**Amended 2026-10-30.** The Assistee signs before it receives the `LoginRequest`, so it does not yet know the Assistant's RustDesk ID. Its Device proof therefore leaves the Assistant ID field empty. It still binds the Assistee ID, the nonce, both ephemeral key-exchange public keys and the key-exchange versions. Every signature also starts with a purpose label after the domain tag, `assistant-device`, `assistant-operator` or `assistee-device`, so a signature made for one purpose can't be replayed as another. The Assistee's chain and signature travel in new `Hash` fields 4 and 5, next to the nonce. The Assistant's two signatures cover the full transcript, including both IDs. This was the maintainer's decision.
+
 All message changes are in `libs/base/protos/message.proto`, which this fork owns, so `hbb_common` is untouched. Freshness comes from the nonce, never from the Assistant's clock.
 
 ## Considered options

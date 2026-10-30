@@ -90,3 +90,9 @@ To restart, use `docker compose --profile lab restart`. `start.sh` holds step-ca
 - The CSR verifies, and the `devices` provisioner issued a Device certificate with the same public key. The key survived a reboot (agent's evidence; details in `zt/spike/win-tpm/NOTES.md`).
 - SYSTEM was tested through `schtasks /RU SYSTEM`, not inside a real service host. That gets verified in M2 with the RustDesk service.
 - After `shutdown /r`, the peer took about 25 minutes to come back. Avoid rebooting it unless a test needs it.
+
+### Flutter bridge and Windows build (2026-10-30)
+- Codegen as in `.github/workflows/bridge.yml`: Rust 1.75, `cargo-expand` 1.0.95, `flutter_rust_bridge_codegen` 1.80.1 (`--features uuid --locked`). Re-run with `zt/dev/gen-bridge.sh`. It uses local Flutter 3.24.5. CI uses 3.22.3 with an `extended_text` downgrade, and that difference hasn't been a problem so far.
+- Windows build as in CI: `RUSTUP_TOOLCHAIN=1.75 python build.py --portable --flutter --skip-portable-pack --hwcodec --vram`. Re-run with `zt/dev/build-windows.sh`, which takes about 14 min cold. One-time manual steps on `C:\flutter`: copy the custom engine zip `rustdesk/engine` `windows-x64-release` into `bin\cache\artifacts\engine\windows-x64-release\`, and apply `.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff`.
+- Output is `flutter\build\windows\x64\runner\Release\rustdesk.exe`. Run from that directory, `--version` prints `1.5.1`. usbmmidd and the printer driver are not bundled.
+- The bash shell doesn't inherit the user env vars, so export `VCPKG_ROOT` and `LIBCLANG_PATH` yourself; the scripts do this.

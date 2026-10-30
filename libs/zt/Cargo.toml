@@ -1,0 +1,19 @@
+[package]
+name = "zt"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+
+# Zero Trust verification shared by the client, the Policy API and the hbbs/hbbr
+# fork (ADR-0009). Pure logic: no I/O, no clocks, no dependency on hbb_common.
+
+[dependencies]
+base64 = "0.22"
+hex = "0.4"
+ring = "0.17"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+x509-parser = { version = "0.16", features = ["verify"] }
+
+[dev-dependencies]
+rcgen = { version = "0.13", features = ["x509-parser"] }
