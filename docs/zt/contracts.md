@@ -44,7 +44,7 @@ Backends:
 | macOS | CryptoKit SE key, blob in a root-only file, held by the root daemon | SE key with user-presence access control, per user |
 | `zt-lab` | software P-256 in `<config>/zt/lab-*.key` (Windows), or keychain/file (macOS) | software P-256; no prompt |
 
-In a process that can't hold the Device key, such as the Windows GUI as a user or any macOS non-daemon process, `open(Device)` returns a proxy whose `sign` goes over IPC. On Windows that is the main pipe to `--server`. On macOS it is the `_service` socket to the daemon. The request is `ipc::Data::ZtSign { role: Device, message }`, and the reply is `ZtSigned(Result<Vec<u8>, String>)`. The privileged side signs only with the Device key, never with the Operator key.
+In a process that can't hold the Device key, such as the Windows GUI as a user or any macOS non-daemon process, `open(Device)` returns a proxy whose `sign` goes over IPC. On Windows that is the main pipe to `--server`. On macOS it is the `_service` socket to the daemon. The request is `ipc::Data::ZtSign { message }`, and the reply is `ZtSigned(Result<Vec<u8>, String>)`. The request has no role field: the privileged side signs only with the Device key, never with the Operator key. `ZtDevicePublicKey(None)` asks for the Device SPKI, and the reply is `ZtDevicePublicKey(Some(spki))`.
 
 ## 4. Device material on disk (M2)
 Directory: `Config::path("zt")` of the process that owns the Device key. The certificate and chain are public, so other processes may read them over IPC (`ZtDeviceChain`) instead.
