@@ -252,3 +252,251 @@ impl Connection {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::{
+        date_time_ymd, BasicConstraints, Certificate, CertificateParams, DistinguishedName, DnType,
+        ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, SanType,
+    };
+    use ring::{
+        digest::{digest, SHA256},
+        rand::SystemRandom,
+        signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
+    };
+    use zt::policy::{Bundle, Denylist, Rule, Subject, Target, BUNDLE_VERSION};
+
+    const ASSISTANT_ID: &str = "111222333";
+    const ASSISTEE_ID: &str = "444555666";
+    const USER: &str = "alice@example.com";
+
+    fn now() -> i64 {
+        date_time_ymd(2030, 1, 1).unix_timestamp() + 12 * 3600
+    }
+
+    fn dn(cn: &str) -> DistinguishedName {
+        let mut dn = DistinguishedName::new();
+        dn.push(DnType::CommonName, cn);
+        dn
+    }
+
+    fn ca_params(cn: &str) -> CertificateParams {
+        let mut p = CertificateParams::new(Vec::new()).unwrap();
+        p.distinguished_name = dn(cn);
+        p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        p.not_before = date_time_ymd(2020, 1, 1);
+        p.not_after = date_time_ymd(2040, 1, 1);
+        p
+    }
+
+    struct Pki {
+        root: Certificate,
+        inter: Certificate,
+        inter_key: KeyPair,
+    }
+
+    impl Pki {
+        fn new() -> Self {
+            let root_key = KeyPair::generate().unwrap();
+            let root = ca_params("zt test root").self_signed(&root_key).unwrap();
+            let inter_key = KeyPair::generate().unwrap();
+            let inter = ca_params("zt test intermediate")
+                .signed_by(&inter_key, &root, &root_key)
+                .unwrap();
+            Pki {
+                root,
+                inter,
+                inter_key,
+            }
+        }
+
+        fn anchors(&self) -> Anchors {
+            let mut root_fingerprint = [0u8; 32];
+            root_fingerprint.copy_from_slice(digest(&SHA256, self.root.der()).as_ref());
+            Anchors {
+                root_fingerprint,
+                accept_lab: false,
+            }
+        }
+
+        /// A leaf under the intermediate: the chain (leaf first) and its signature over `message`.
+        fn prove(&self, sans: Vec<SanType>, message: &[u8]) -> (Vec<Bytes>, Bytes) {
+            let key = KeyPair::generate().unwrap();
+            let mut p = CertificateParams::new(Vec::new()).unwrap();
+            p.distinguished_name = dn("zt test leaf");
+            p.subject_alt_names = sans;
+            p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+            p.not_before = date_time_ymd(2030, 1, 1);
+            p.not_after = date_time_ymd(2030, 1, 2);
+            let leaf = p.signed_by(&key, &self.inter, &self.inter_key).unwrap();
+            let pair = EcdsaKeyPair::from_pkcs8(
+                &ECDSA_P256_SHA256_ASN1_SIGNING,
+                &key.serialize_der(),
+                &SystemRandom::new(),
+            )
+            .unwrap();
+            let signature = pair.sign(&SystemRandom::new(), message).unwrap();
+            let chain = [leaf.der(), self.inter.der(), self.root.der()]
+                .iter()
+                .map(|c| Bytes::from(c.to_vec()))
+                .collect();
+            (chain, Bytes::from(signature.as_ref().to_vec()))
+        }
+    }
+
+    fn session() -> Session {
+        Session {
+            kx: KxRecord {
+                initiator_pk: vec![1; 32],
+                responder_pk: vec![2; 32],
+                advertised: 1,
+                picked: 1,
+            },
+            nonce: [7; NONCE_LEN],
+            granted: None,
+        }
+    }
+
+    fn login(pki: &Pki, session: &Session) -> LoginRequest {
+        let transcript = session.kx.transcript(ASSISTANT_ID, ASSISTEE_ID, &session.nonce);
+        let device_sans = vec![SanType::URI(
+            format!("urn:rustdesk-zt:id:{ASSISTANT_ID}")
+                .as_str()
+                .try_into()
+                .unwrap(),
+        )];
+        let operator_sans = vec![
+            SanType::Rfc822Name(USER.try_into().unwrap()),
+            SanType::URI("https://idp.example#sub-1".try_into().unwrap()),
+        ];
+        let (device_chain, device_sig) = pki.prove(
+            device_sans,
+            &transcript.signed_bytes(Purpose::AssistantDevice),
+        );
+        let (operator_chain, operator_sig) = pki.prove(
+            operator_sans,
+            &transcript.signed_bytes(Purpose::AssistantOperator),
+        );
+        let mut lr = LoginRequest::default();
+        lr.my_id = ASSISTANT_ID.to_owned();
+        lr.zt_device_chain = device_chain;
+        lr.zt_device_signature = device_sig;
+        lr.zt_operator_chain = operator_chain;
+        lr.zt_operator_signature = operator_sig;
+        lr
+    }
+
+    fn bundle(seq: u64, device: &Certified, access: Access, denied_users: &[&str]) -> Bundle {
+        Bundle {
+            version: BUNDLE_VERSION,
+            assistee_id: ASSISTEE_ID.to_owned(),
+            seq,
+            issued_at: now() - 60,
+            expires_at: now() + 3600,
+            host_tags: Vec::new(),
+            rules: vec![Rule {
+                subject: Subject::User(USER.to_owned()),
+                device: zt::fingerprint_hex(&device.fingerprint),
+                targets: vec![Target::Id(ASSISTEE_ID.to_owned())],
+                access,
+            }],
+            denylist: Denylist {
+                users: denied_users.iter().map(|u| u.to_string()).collect(),
+                devices: Vec::new(),
+            },
+            snapshots: Vec::new(),
+        }
+    }
+
+    fn verified(pki: &Pki, session: &Session) -> Result<(Certified, Certified), Reject> {
+        let lr = login(pki, session);
+        verify(session, &lr, ASSISTEE_ID, &pki.anchors(), now())
+    }
+
+    #[test]
+    fn a_login_without_certificates_is_refused_without_a_cm() {
+        let pki = Pki::new();
+        let mut lr = LoginRequest::default();
+        lr.my_id = ASSISTANT_ID.to_owned();
+        let verified = verify(&session(), &lr, ASSISTEE_ID, &pki.anchors(), now());
+        let mut state = PolicyState::new();
+        let (granted, _, outcome) = decide(
+            &mut state,
+            Duration::ZERO,
+            verified,
+            wanted_access("click"),
+            now(),
+        );
+        assert_eq!(outcome, Outcome::Refuse(LOGIN_MSG_ZT_CERTIFICATE));
+        assert!(granted.is_none());
+    }
+
+    #[test]
+    fn valid_proofs_with_an_attended_rule_ask_the_cm() {
+        let pki = Pki::new();
+        let verified = verified(&pki, &session());
+        let device = verified.as_ref().unwrap().0.clone();
+        let mut state = PolicyState::restore(
+            Some(bundle(1, &device, Access::Attended, &[])),
+            None,
+            Duration::ZERO,
+        );
+        let (granted, _, outcome) = decide(
+            &mut state,
+            Duration::ZERO,
+            verified,
+            wanted_access("click"),
+            now(),
+        );
+        assert_eq!(outcome, Outcome::AskCm);
+        assert!(granted.is_some());
+    }
+
+    #[test]
+    fn unattended_mode_with_only_an_attended_rule_is_denied() {
+        let pki = Pki::new();
+        let verified = verified(&pki, &session());
+        let device = verified.as_ref().unwrap().0.clone();
+        let mut state = PolicyState::restore(
+            Some(bundle(1, &device, Access::Attended, &[])),
+            None,
+            Duration::ZERO,
+        );
+        let (granted, _, outcome) = decide(
+            &mut state,
+            Duration::ZERO,
+            verified,
+            wanted_access("unattended"),
+            now(),
+        );
+        assert_eq!(outcome, Outcome::Refuse(LOGIN_MSG_ZT_DENIED));
+        assert!(granted.is_none());
+    }
+
+    #[test]
+    fn a_cm_accept_needs_a_granted_login_and_a_policy_that_still_allows_it() {
+        let pki = Pki::new();
+        let verified = verified(&pki, &session());
+        let device = verified.as_ref().unwrap().0.clone();
+        let mut state = PolicyState::restore(
+            Some(bundle(1, &device, Access::Attended, &[])),
+            None,
+            Duration::ZERO,
+        );
+        let (granted, _, _) = decide(
+            &mut state,
+            Duration::ZERO,
+            verified,
+            wanted_access("click"),
+            now(),
+        );
+        assert!(!authorize(&mut state, Duration::ZERO, None, now()).is_allowed());
+        assert!(authorize(&mut state, Duration::ZERO, granted.as_ref(), now()).is_allowed());
+
+        state.offer(bundle(2, &device, Access::Attended, &[USER]), Duration::ZERO);
+        assert!(!authorize(&mut state, Duration::ZERO, granted.as_ref(), now()).is_allowed());
+    }
+}

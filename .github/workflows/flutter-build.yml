@@ -2380,6 +2380,10 @@ jobs:
             # Opt-in like drm, and this container already builds with it.
             run_drm_tests "clipboard unix-file-copy-paste" \
               cargo test --locked -p clipboard --features unix-file-copy-paste
+            # Opt-in too. The anchors are compiled in, so placeholders do for a logic test.
+            run_drm_tests "rustdesk zero_trust" \
+              env ZT_ROOT_FINGERPRINT=6b78b84bd644b7147e4471de49ad7e950be57d5ee8227845b6846d62fd82c1fb ZT_POLICY_PUBLIC_KEY=0000000000000000000000000000000000000000000000000000000000000000 ZT_POLICY_API_URL=https://192.168.0.214:21120 ZT_CA_URL=https://192.168.0.214:9100 \
+              cargo test --locked --lib --features zero-trust zero_trust
             cargo build --locked --lib --features "$FEATURES" --release
             rm -rf target/release/deps target/release/build
             rm -rf ~/.cargo

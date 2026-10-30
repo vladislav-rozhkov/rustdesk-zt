@@ -823,5 +823,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Please select Android → media.", "Android → media를 선택해 주시기 바랍니다."),
         ("Trust duration (days)", "신뢰 유지 기간 (일)"),
         ("Renew trust", "신뢰 갱신"),
+        ("Zero trust requires an encrypted connection", ""),
+        ("This device is not enrolled for zero trust", ""),
+        ("Sign in with your operator account first", ""),
+        ("The remote device's certificate was rejected", ""),
+        ("Access denied by zero trust policy", ""),
+        ("Zero trust certificate rejected", ""),
+        ("The remote device can't prove its identity", ""),
     ].iter().cloned().collect();
 }
