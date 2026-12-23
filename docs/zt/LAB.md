@@ -140,3 +140,51 @@ To restart, use `docker compose --profile lab restart`. `start.sh` holds step-ca
 - Windows build as in CI: `RUSTUP_TOOLCHAIN=1.75 python build.py --portable --flutter --skip-portable-pack --hwcodec --vram`. Re-run with `zt/dev/build-windows.sh`, which takes about 14 min cold. One-time manual steps on `C:\flutter`: copy the custom engine zip `rustdesk/engine` `windows-x64-release` into `bin\cache\artifacts\engine\windows-x64-release\`, and apply `.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff`.
 - Output is `flutter\build\windows\x64\runner\Release\rustdesk.exe`. Run from that directory, `--version` prints `1.5.1`. usbmmidd and the printer driver are not bundled.
 - The bash shell doesn't inherit the user env vars, so export `VCPKG_ROOT` and `LIBCLANG_PATH` yourself; the scripts do this.
+
+## M7 distribution checks (2026-12-23)
+
+Use [the distribution guide](../../zt/dist/README.md) for builds and [the Compose guide](../../zt/server/README.md) for the new production mounts and existing lab migration. Keep the existing lab environment and volumes separate from production. No live bootstrap, service replacement or enrollment was needed for these checks.
+
+Windows x64 used Rust 1.75, Flutter 3.24.5, the existing generated bridge and Windows SDK MakeAppx. The disposable inputs were `ab` repeated 32 times for the root fingerprint, `cd` repeated 32 times for the public key, `https://policy.example.invalid` and `https://ca.example.invalid`. They cannot enroll a real Peer. The normal build session ended before linking. To reproduce the local verification, use the guide's variables and run these commands from a checkout prepared as above. CI keeps the standard release linker settings.
+
+```powershell
+$env:RUSTUP_TOOLCHAIN = '1.75'
+$env:ZT_CLIENT_ONLY = '1' # 0 for exe
+$env:ZT_MSIX_RUNNER = $env:ZT_CLIENT_ONLY
+cargo test --locked --offline --lib --features zero-trust,flutter zero_trust_client_only
+$features = python build.py --flutter --hwcodec --vram --zero-trust --print-features
+cargo rustc --locked --offline --lib --release --features $features -- -C lto=off -C codegen-units=12
+Push-Location flutter
+flutter build windows --release --no-pub
+Pop-Location
+Copy-Item target/release/deps/dylib_virtual_display.dll flutter/build/windows/x64/runner/Release
+./zt/dist/windows.ps1 -Format msix # or exe
+```
+
+The client-only test passed (1 passed, 0 failed, 259 filtered out). It exercised the settings and an actual loopback refusal before handshake. The unpacked MSIX contained 99 files including the pinned step 0.31.0 executable and its license. A temporary native probe ran the core with `--version` and read the installation and outgoing-only flags. Both were set for MSIX and clear for the full build. The MSIX runner lacked the early service-control command. No package was installed and no service-control command was invoked.
+
+On `ssh rustdesk-server`, Docker Compose v5.8.1 resolved synthetic configurations with `docker compose config --format json` and `docker compose --profile lab config --format json`. Default gave hbbs, hbbr and policy-api. Lab added authentik-db, authentik-server, authentik-worker, authentik-tls, step-ca-init and step-ca. Dependencies, mounts, secrets, endpoints and flags were inspected. Both entrypoints passed `sh -n`. This was configuration verification only.
+
+Actionlint 1.7.12 passed both distribution workflows. Synthetic profile checks exercised the macOS keychain group and rejected a different bundle ID. Mac access failed with `ssh: connect to host 100.103.126.227 port 22: Connection timed out`. No Mac build, hosted job, signing, notarization or hardware session was verified.
+
+The unsigned EXE contained the exact packed data blob. Decompression found 103 files including the printer and display INF files, the full DLL and no step executable. Both packaged DLLs matched their build outputs and contained all four disposable inputs. The standard build used `hwcodec,vram,flutter` with the same public inputs left in the environment. None appeared in its DLL. The service-control command was present in the full and standard runners. Both returned version 1.5.1 with both flags clear. Authenticode reported `NotSigned` for both distributions. Package identity, installed step lookup, service installation and live sessions were not exercised.
+
+Observed failures before implementation and expected input rejections follow.
+
+```text
+build.py: error: unrecognized arguments: --zero-trust
+error while interpolating services.authentik-db.environment.POSTGRES_PASSWORD: required variable PG_PASS is missing a value: run ./gen-env.sh
+ZT_ROOT_FINGERPRINT must contain 64 lowercase hex characters
+ZT_POLICY_PUBLIC_KEY must contain 64 lowercase hex characters
+ZT_POLICY_API_URL must be an HTTPS URL without credentials
+ZT_CA_URL must be an HTTPS URL without credentials
+Zero Trust requires a fresh cargo build and ZT_CLIENT_ONLY=0 or 1
+Developer ID profile does not match the application bundle ID
+```
+
+### M7 regression surface
+
+* `build.py` opts into the release feature, validates public inputs and sets the Windows runner switch. `flutter/windows/runner/CMakeLists.txt` and `main.cpp` exclude the native service-control path that otherwise executes before Rust loads.
+* `src/common.rs` sets the client-only UI and mediator settings before custom configuration. `src/platform/windows.rs` blocks application installation, service installation and service startup independently. `src/server.rs` rejects incoming connections at the shared TCP and relay entry point. These changes only apply to client-only Zero Trust builds. `src/server/connection.rs` adds a loopback test only.
+* `zt/server/compose.yaml` and `zt/server/.env.example` separate production identity settings, credentials and mounts from the lab. `zt/server/hbbs/entrypoint.sh` and `zt/server/policy-api/entrypoint.sh` read the services password for TLS issuance. Existing labs need the three environment additions in the Compose guide.
+* This log records verification. All distribution workflows, packers and guides are new. The standard workflow, Flutter manifest, standard entitlements, submodules and server fork are unchanged.
