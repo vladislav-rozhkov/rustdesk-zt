@@ -17,7 +17,7 @@ obtain() {
   # shellcheck disable=SC2086
   step ca certificate "${ZT_CERT_SANS%% *}" "$w/leaf.crt" "$w/ec.key" --force --kty EC --crv P-256 \
     --ca-url "$ZT_CA_URL" --root "$ZT_ROOT_CERT" \
-    --provisioner services --provisioner-password-file /run/secrets/jwk_password $sans \
+    --provisioner services --provisioner-password-file /run/secrets/services_password $sans \
     && step crypto key format "$w/ec.key" --pem --pkcs8 --no-password --insecure --force --out "$w/key.pem" \
     && cat "$w/leaf.crt" "$ZT_ROOT_CERT" > "$w/chain.pem" \
     && mv "$w/key.pem" "$ZT_KEY_FILE" && mv "$w/chain.pem" "$ZT_CERT_FILE"

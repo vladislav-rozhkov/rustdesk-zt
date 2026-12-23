@@ -11,8 +11,8 @@ x-authentik: &authentik
     AUTHENTIK_POSTGRESQL__HOST: authentik-db
     AUTHENTIK_POSTGRESQL__NAME: authentik
     AUTHENTIK_POSTGRESQL__USER: authentik
-    AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS:?run ./gen-env.sh}
-    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?run ./gen-env.sh}
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS:-}
+    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:-}
     AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
     AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
   depends_on:
@@ -30,7 +30,7 @@ services:
     environment:
       POSTGRES_DB: authentik
       POSTGRES_USER: authentik
-      POSTGRES_PASSWORD: ${PG_PASS:?run ./gen-env.sh}
+      POSTGRES_PASSWORD: ${PG_PASS:-}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
       interval: 10s
@@ -126,9 +126,7 @@ services:
       - ./step-ca/templates:/templates:ro
       - ./step-ca:/init:ro
 
-  # Default (production) profile. In the lab it reads the CA's ca.json, root certificate and the
-  # JWK provisioners' keys from the `step` volume; a deployment without the lab step-ca must
-  # mount a directory with the same layout at /step instead.
+  # Production uses external identity services. See README.md for secret layouts.
   policy-api:
     build:
       context: ./policy-api
@@ -140,14 +138,14 @@ services:
     environment:
       ZT_HOST: ${ZT_HOST:?}
       ZT_LAB: ${ZT_LAB:-false}
-      ZT_CA_URL: https://${ZT_HOST}:${STEP_CA_PORT:-9100}
+      ZT_CA_URL: ${ZT_CA_URL:-https://${ZT_HOST}:${STEP_CA_PORT:-9100}}
       ZT_ROOT_CERT: /step/certs/root_ca.crt
       ZT_CA_JSON: /step/config/ca.json
       ZT_JWK_PASSWORD_FILE: /run/secrets/jwk_password
       ZT_POLICY_KEY_FILE: /run/secrets/policy_key
       ZT_BROKER_TOKEN_FILE: /run/secrets/broker_token
       ZT_OIDC_SECRET_FILE: /run/secrets/policy_api_oidc_secret
-      ZT_OIDC_ISSUER: http://${ZT_HOST}:${AUTHENTIK_PORT_HTTP:-9000}/application/o/policy-api/
+      ZT_OIDC_ISSUER: ${ZT_OIDC_ISSUER:-https://${ZT_HOST}/application/o/policy-api/}
       ZT_OIDC_CLIENT_ID: policy-api
       ZT_OIDC_REDIRECT_URI: https://${ZT_HOST}:21120/auth/callback
       ZT_DB: /data/policy.db
@@ -160,7 +158,7 @@ services:
       - "0.0.0.0:21120:21120"
     expose:
       - "21121"
-    secrets: [policy_key, broker_token, jwk_password, policy_api_oidc_secret]
+    secrets: [policy_key, broker_token, jwk_password, services_password, policy_api_oidc_secret]
     depends_on:
       step-ca:
         condition: service_healthy
@@ -170,7 +168,7 @@ services:
         required: false
     volumes:
       - policy-data:/data
-      - step:/step:ro
+      - ${ZT_LAB_STEP_VOLUME:-./secrets/policy}:/step:ro
 
 
   # hbbs / hbbr (M5), built from the server fork (ZT_SERVER_DIR, default ../../../rustdesk-server-zt).
@@ -185,7 +183,7 @@ services:
     restart: unless-stopped
     command: ["hbbs", "-r", "${ZT_HOST}:21117"]
     environment:
-      ZT_CA_URL: https://${ZT_HOST}:${STEP_CA_PORT:-9100}
+      ZT_CA_URL: ${ZT_CA_URL:-https://${ZT_HOST}:${STEP_CA_PORT:-9100}}
       ZT_ROOT_CERT: /step/certs/root_ca.crt
       ZT_ROOT_FINGERPRINT: ${ZT_ROOT_FINGERPRINT:?set the step-ca root fingerprint in .env}
       ZT_CERT_SANS: "${ZT_HOST} hbbs"
@@ -203,7 +201,7 @@ services:
     ports:
       - "0.0.0.0:21115:21115"
       - "0.0.0.0:21116:21116"
-    secrets: [broker_token, jwk_password]
+    secrets: [broker_token, services_password]
     depends_on:
       policy-api:
         condition: service_started
@@ -213,7 +211,7 @@ services:
     volumes:
       - hbbs-data:/data
       - zt-ticket:/ticket
-      - step:/step:ro
+      - ${ZT_LAB_STEP_VOLUME:-./secrets/trust}:/step:ro
 
   hbbr:
     build: *zt-server-build
@@ -221,7 +219,7 @@ services:
     restart: unless-stopped
     command: ["hbbr"]
     environment:
-      ZT_CA_URL: https://${ZT_HOST}:${STEP_CA_PORT:-9100}
+      ZT_CA_URL: ${ZT_CA_URL:-https://${ZT_HOST}:${STEP_CA_PORT:-9100}}
       ZT_ROOT_CERT: /step/certs/root_ca.crt
       ZT_ROOT_FINGERPRINT: ${ZT_ROOT_FINGERPRINT:?set the step-ca root fingerprint in .env}
       ZT_CERT_SANS: "${ZT_HOST} hbbr"
@@ -235,20 +233,22 @@ services:
       - "0.0.0.0:21117:21117"
     expose:
       - "21130"
-    secrets: [jwk_password]
+    secrets: [services_password]
     depends_on:
       step-ca:
         condition: service_healthy
         required: false
     volumes:
       - zt-ticket:/ticket:ro
-      - step:/step:ro
+      - ${ZT_LAB_STEP_VOLUME:-./secrets/trust}:/step:ro
 
 secrets:
   ca_password:
     file: ./secrets/ca_password
   jwk_password:
     file: ./secrets/jwk_password
+  services_password:
+    file: ${ZT_SERVICES_PASSWORD_FILE:-./secrets/services_password}
   policy_key:
     file: ./secrets/policy_key
   broker_token:

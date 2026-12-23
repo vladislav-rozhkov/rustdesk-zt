@@ -18,7 +18,7 @@ mkdir -p "$TLS" "$STEPPATH"
 obtain() {
   step ca certificate "$ZT_HOST" "$CERT" "$KEY" --force \
     --ca-url "$ZT_CA_URL" --root "$ZT_ROOT_CERT" \
-    --provisioner services --provisioner-password-file /run/secrets/jwk_password \
+    --provisioner services --provisioner-password-file /run/secrets/services_password \
     --san "$ZT_HOST" --san policy-api --san localhost
 }
 
