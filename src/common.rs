@@ -2512,6 +2512,13 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 }
 
 pub fn load_custom_client() {
+    #[cfg(feature = "zero-trust")]
+    if crate::zero_trust::anchors::CLIENT_ONLY {
+        let mut settings = config::HARD_SETTINGS.write().unwrap();
+        settings.insert("conn-type".into(), "outgoing".into());
+        settings.insert("disable-installation".into(), "Y".into());
+        return;
+    }
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());

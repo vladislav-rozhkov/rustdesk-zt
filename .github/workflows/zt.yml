@@ -1,0 +1,114 @@
+name: Zero Trust distributions
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    uses: ./.github/workflows/bridge.yml
+  mac:
+    needs: bridge
+    uses: ./.github/workflows/zt-mac.yml
+    secrets: inherit
+  windows:
+    needs: bridge
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [exe, msix]
+    env:
+      ZT_ROOT_FINGERPRINT: ${{ vars.ZT_ROOT_FINGERPRINT }}
+      ZT_POLICY_PUBLIC_KEY: ${{ vars.ZT_POLICY_PUBLIC_KEY }}
+      ZT_POLICY_API_URL: ${{ vars.ZT_POLICY_API_URL }}
+      ZT_CA_URL: ${{ vars.ZT_CA_URL }}
+      ZT_CLIENT_ONLY: ${{ matrix.format == 'msix' && '1' || '0' }}
+      ZT_MSIX_PUBLISHER: ${{ vars.ZT_MSIX_PUBLISHER }}
+      SIGN: ${{ secrets.ZT_AZURE_CLIENT_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: "15.0.6"
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: "1.75"
+      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          flutter-version: "3.24.5"
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+      - name: Prepare Windows toolchain
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          & "$env:VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows-static "--x-install-root=$env:VCPKG_ROOT/installed"
+          flutter precache --windows
+          $sdk = Split-Path (Split-Path (Get-Command flutter).Source)
+          git -C $sdk apply "$pwd/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          Invoke-WebRequest https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile engine.zip
+          Expand-Archive engine.zip "$sdk/bin/cache/artifacts/engine/windows-x64-release" -Force
+          python -m pip install -r libs/portable/requirements.txt
+      - name: Build Windows application
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $flags = '--zero-trust','--portable','--flutter','--skip-portable-pack','--hwcodec','--vram'
+          $features = (python build.py @flags --print-features).Split(',')
+          if ('zero-trust' -notin $features -or 'zt-lab' -in $features) { throw 'Invalid release features' }
+          if ($env:ZT_CLIENT_ONLY -eq '1') {
+            cargo test --locked --lib --features zero-trust,flutter zero_trust_client_only
+          }
+          python build.py @flags
+      - name: Sign installed executable and libraries
+        if: env.SIGN == 'true' && matrix.format == 'exe'
+        uses: azure/artifact-signing-action@c0ae2c1d0c1847ab81ac0ab8521bee597cfedd30
+        with:
+          azure-tenant-id: ${{ secrets.ZT_AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.ZT_AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.ZT_AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.ZT_SIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.ZT_SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars[format('ZT_SIGN_PROFILE_{0}', matrix.format)] }}
+          files-folder: ${{ github.workspace }}\flutter\build\windows\x64\runner\Release
+          files-folder-filter: exe,dll
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Pack Windows distribution
+        run: ./zt/dist/windows.ps1 -Format ${{ matrix.format }}
+      - name: Sign with Microsoft Artifact Signing
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@c0ae2c1d0c1847ab81ac0ab8521bee597cfedd30
+        with:
+          azure-tenant-id: ${{ secrets.ZT_AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.ZT_AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.ZT_AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.ZT_SIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.ZT_SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars[format('ZT_SIGN_PROFILE_{0}', matrix.format)] }}
+          files-folder: ${{ github.workspace }}\target\zt
+          files-folder-filter: ${{ matrix.format }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Check signature before upload
+        if: env.SIGN == 'true'
+        run: |
+          $file = Get-Item target/zt/*.${{ matrix.format }}
+          if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw 'Invalid signature' }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rustdesk-zt-x64-${{ matrix.format }}-${{ env.SIGN == 'true' && 'signed' || 'unsigned' }}
+          path: target/zt/*.${{ matrix.format }}
+          if-no-files-found: error

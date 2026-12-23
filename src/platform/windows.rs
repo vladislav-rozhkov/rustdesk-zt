@@ -549,6 +549,10 @@ fn service_main(arguments: Vec<OsString>) {
 }
 
 pub fn start_os_service() {
+    #[cfg(feature = "zero-trust")]
+    if crate::zero_trust::anchors::CLIENT_ONLY {
+        return;
+    }
     if let Err(e) =
         windows_service::service_dispatcher::start(crate::get_app_name(), ffi_service_main)
     {
@@ -1626,6 +1630,10 @@ fn get_after_install(
 }
 
 pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> ResultType<()> {
+    #[cfg(feature = "zero-trust")]
+    if crate::zero_trust::anchors::CLIENT_ONLY {
+        bail!("installation disabled in client-only build");
+    }
     // MSI and EXE installations use different registry layouts, so MSI-to-EXE upgrades are not supported.
     let (installed_subkey, _, _, _) = get_install_info();
     if get_windows_installer_state(&installed_subkey)? == Some(true) {
@@ -3426,6 +3434,10 @@ copy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsof
 }
 
 pub fn install_service() -> bool {
+    #[cfg(feature = "zero-trust")]
+    if crate::zero_trust::anchors::CLIENT_ONLY {
+        return false;
+    }
     log::info!("Installing service...");
     let _installing = crate::platform::InstallingService::new();
     let (_, path, _, exe) = get_install_info();

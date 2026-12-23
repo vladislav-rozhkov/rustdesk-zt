@@ -6,6 +6,7 @@ import contextlib
 import pathlib
 import platform
 import zipfile
+import urllib.parse
 import urllib.request
 import shutil
 import hashlib
@@ -116,6 +117,8 @@ def make_parser():
         default='',
         help='Integrate features, windows only.'
              'Available: [Not used for now]. Special value is "ALL" and empty "". Default is empty.')
+    parser.add_argument('--zero-trust', action='store_true',
+                        help='Build with hardware-backed Zero Trust access')
     parser.add_argument('--flutter', action='store_true',
                         help='Build flutter package', default=False)
     parser.add_argument(
@@ -314,6 +317,17 @@ def linux_packaging_branch():
 
 def get_features(args):
     features = ['inline'] if not args.flutter else []
+    if args.zero_trust:
+        for key in ('ZT_ROOT_FINGERPRINT', 'ZT_POLICY_PUBLIC_KEY'):
+            if not re.fullmatch('[0-9a-f]{64}', os.environ.get(key, '')):
+                sys.exit(f'{key} must contain 64 lowercase hex characters')
+        for key in ('ZT_POLICY_API_URL', 'ZT_CA_URL'):
+            url = urllib.parse.urlsplit(os.environ.get(key, ''))
+            if url.scheme != 'https' or not url.hostname or url.username is not None:
+                sys.exit(f'{key} must be an HTTPS URL without credentials')
+        if args.skip_cargo or os.environ.get('ZT_CLIENT_ONLY', '0') not in ('0', '1'):
+            sys.exit('Zero Trust requires a fresh cargo build and ZT_CLIENT_ONLY=0 or 1')
+        features.append('zero-trust')
     if args.hwcodec:
         features.append('hwcodec')
     if args.vram:
@@ -967,6 +981,8 @@ def build_flutter_arch_manjaro(version, features):
 
 
 def build_flutter_windows(version, features, skip_portable_pack):
+    if 'zero-trust' in features and os.environ.get('ZT_CLIENT_ONLY') == '1':
+        os.environ['ZT_MSIX_RUNNER'] = '1'
     if not skip_cargo:
         system2(f'cargo build --locked --features {features} --lib --release')
         if not os.path.exists("target/release/librustdesk.dll"):

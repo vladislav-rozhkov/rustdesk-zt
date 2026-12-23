@@ -7282,6 +7282,28 @@ mod test {
         (served, controller, addr)
     }
 
+    #[cfg(feature = "zero-trust")]
+    #[tokio::test]
+    async fn zero_trust_client_only() {
+        if !crate::zero_trust::anchors::CLIENT_ONLY {
+            return;
+        }
+        crate::load_custom_client();
+        assert!(hbb_common::config::is_outgoing_only());
+        assert!(hbb_common::config::is_disable_installation());
+        let (served, _controller, addr) = stalled_incoming().await;
+        let err = crate::server::create_tcp_connection(
+            crate::server::new_for_test(),
+            served,
+            addr,
+            true,
+            Default::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("client-only"));
+    }
+
     // Live connections, not bookkeeping: with the limit reached by connections stalled in the
     // handshake, one more arrival is refused and the oldest handshake is ended at once, not on
     // a timer tick, so the live count never exceeds the limit and a place opens only then.

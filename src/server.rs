@@ -218,6 +218,10 @@ pub async fn create_tcp_connection(
     meta: ConnectionMeta,
 ) -> ResultType<()> {
     let mut stream = stream;
+    #[cfg(feature = "zero-trust")]
+    if crate::zero_trust::anchors::CLIENT_ONLY {
+        bail!("client-only build refuses incoming connections");
+    }
     // The address the connection layer keys on, whitelist and admission alike.
     let addr = hbb_common::try_into_v4(addr);
     let id = server.write().unwrap().get_new_id();
